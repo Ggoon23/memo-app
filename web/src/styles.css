@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+/* 계획서 9.1절 토큰. 값은 Figma 변수(color, size 컬렉션)와 같다. 코드에는 값 대신 변수만 쓴다. */
+@theme {
+  --color-*: initial;
+  --color-bg: #f6f4ef;
+  --color-surface: #ffffff;
+  --color-surface-sunken: #eeebe4;
+  --color-border: #e4e0d8;
+  --color-text: #1c1b19;
+  --color-text-muted: #77736b;
+  --color-accent: #2f5d50;
+  --color-on-accent: #ffffff;
+  --color-accent-soft: #e1ece7;
+  --color-danger: #d64533;
+  --color-warn-bg: #fcebdd;
+  --color-warn-text: #b4531f;
+  /* 사용자 색은 로그인 뒤 users.color 값으로 덮어쓴다(lib/boot.ts) */
+  --color-user-a: #e8735a;
+  --color-user-b: #3b7fa8;
+
+  --radius-*: initial;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-full: 999px;
+
+  /* 웹폰트는 쓰지 않는다(계획서 5.2절 1번) */
+  --font-sans: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+
+  /* 폴드 펼친 화면부터 2단 구성(계획서 7.2절). 출발값이며 실기기에서 조정한다. */
+  --breakpoint-*: initial;
+  --breakpoint-wide: 700px;
+}
+
+:root {
+  color-scheme: light;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.4;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: none;
+}
+
+button {
+  cursor: pointer;
+}

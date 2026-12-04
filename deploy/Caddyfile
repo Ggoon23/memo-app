@@ -1,0 +1,62 @@
+# 계획서 4.3절. 아직 실제 서버에서 돌려 보지 않았다. 올리기 전에 `caddy validate`로 확인하고,
+# 계획서 10장 1단계 완료 기준(curl로 세션 없이 받을 수 있는 것 확인)을 직접 점검할 것.
+# 도메인은 /etc/caddy/caddy.env 의 DOMAIN=xxx.duckdns.org 에서 읽는다.
+{$DOMAIN} {
+	root * /srv/app/web
+
+	# SSE는 압축하지 않는다.
+	@compress not path /api/events
+	encode @compress zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		Content-Security-Policy "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+		-Via
+	}
+
+	# ── 세션 없이 열리는 것 ──
+	@invite path /invite
+	handle @invite {
+		# 초대 페이지는 CSS와 JS를 파일 안에 넣었으므로 여기만 인라인을 허용한다.
+		header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+		header Cache-Control "no-cache"
+		rewrite * /invite.html
+		file_server
+	}
+
+	@public path /manifest.webmanifest /icons/* /apple-touch-icon.png
+	handle @public {
+		header Cache-Control "public, max-age=86400"
+		file_server
+	}
+
+	# ── Node로 넘기는 것(세션 확인은 Node가 한다. 없으면 본문 없는 401) ──
+	handle /api/events {
+		reverse_proxy 127.0.0.1:3000 {
+			flush_interval -1
+		}
+	}
+	handle /api/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+	handle /files/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+
+	# ── 그 외 전부: 세션을 확인한 뒤에만 앱 파일을 준다 ──
+	# 세션이 없으면 Node가 / 는 /invite로 302, /assets/* 와 /sw.js 는 401, 나머지는 404로 답한다.
+	handle {
+		forward_auth 127.0.0.1:3000 {
+			uri /api/auth-check
+		}
+		@hashed path /assets/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		@shell not path /assets/*
+		header @shell Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

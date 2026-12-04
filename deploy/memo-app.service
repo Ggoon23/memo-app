@@ -1,0 +1,24 @@
+# /etc/systemd/system/memo-app.service  (실제 서버에서 아직 돌려 보지 않았다)
+[Unit]
+Description=memo-app (Node)
+After=network.target
+
+[Service]
+User=app
+Group=app
+WorkingDirectory=/srv/app/server
+EnvironmentFile=/etc/app.env
+Environment=NODE_ENV=production PORT=3000 DATA_DIR=/srv/data TRUST_PROXY=1 MIGRATIONS_DIR=/srv/app/server/drizzle
+ExecStart=/usr/bin/node dist/index.js
+Restart=always
+RestartSec=3
+# e2-micro(메모리 1GB)에서 넘치지 않게
+MemoryMax=400M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/data
+
+[Install]
+WantedBy=multi-user.target
