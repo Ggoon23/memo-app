@@ -174,6 +174,7 @@ describe('항목과 동기화', () => {
       body: JSON.stringify({ id: 'todo-0005', type: 'todo', title: '신호 확인' }),
     });
     expect(got.mine).toEqual([]);
-    expect(got.other).toEqual(['{"t":["items"]}']);
+    // 상대에게는 목록 신호와 활동(빨간 점) 신호가 간다.
+    expect(got.other).toEqual(['{"t":["items"]}', '{"t":["activity"]}']);
   });
 });

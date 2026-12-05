@@ -1,0 +1,9 @@
+# /etc/systemd/system/backup.service
+[Unit]
+Description=memo-app daily SQLite backup
+
+[Service]
+Type=oneshot
+User=app
+Group=app
+ExecStart=/usr/local/bin/memo-backup

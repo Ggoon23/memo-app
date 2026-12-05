@@ -6,6 +6,9 @@ import {
 import { parseShoppingInput } from './quantity.ts';
 import { isHttpUrl, linkify, shortenUrl } from './link.ts';
 import { matchesBrand, searchBrands, toChosung } from './chosung.ts';
+import { activitySentence, buildSummary, decideGrouping, formatActivity, parseSummary } from './activity.ts';
+import { gifticonDday, gifticonSections, groupDigits, summarizeList, upcomingLists, weekOfMonthLabel } from './views.ts';
+import type { SyncGifticon, SyncItem, SyncShoppingList } from './types.ts';
 
 const utc = (s: string) => Date.parse(s);
 
@@ -117,5 +120,129 @@ describe('브랜드 검색', () => {
       { id: '4', name: '커피빈', lastUsedAt: 200, hidden: true },
     ];
     expect(searchBrands('커', brands).map((b) => b.name)).toEqual(['메가MGC커피', '이디야커피', '컴포즈커피']);
+  });
+});
+
+describe('활동 묶기', () => {
+  const row = (over: Partial<import('./activity.ts').ActivityRowLike> = {}) => ({
+    actorId: 'a', action: 'create', entityType: 'shopping_item', entityId: 'i1', parentId: 'list1', count: 1,
+    summary: buildSummary({ title: '우유', context: '이마트' }), updatedAt: 1_000_000, ...over,
+  });
+  const input = (over: Partial<import('./activity.ts').ActivityInput> = {}) => ({
+    actorId: 'a', action: 'create' as const, entityType: 'shopping_item' as const, entityId: 'i2', parentId: 'list1',
+    title: '계란 30구', context: '이마트', ...over,
+  });
+
+  it('같은 사람이 같은 묶음에 2분 안에 이어서 하면 합친다', () => {
+    const d = decideGrouping(row(), input(), 1_000_000 + 60_000);
+    expect(d.kind).toBe('merge');
+    if (d.kind === 'merge') {
+      expect(d.count).toBe(2);
+      expect(parseSummary(d.summary).titles).toEqual(['우유', '계란 30구']);
+    }
+  });
+
+  it('2분이 지나거나, 다른 사람이거나, 다른 묶음이면 새 행', () => {
+    expect(decideGrouping(row(), input(), 1_000_000 + 2 * 60_000 + 1).kind).toBe('new');
+    expect(decideGrouping(row({ actorId: 'b' }), input(), 1_000_100).kind).toBe('new');
+    expect(decideGrouping(row(), input({ parentId: 'list2' }), 1_000_100).kind).toBe('new');
+    expect(decideGrouping(row(), input({ action: 'check' }), 1_000_100).kind).toBe('new');
+    expect(decideGrouping(null, input(), 1_000_100).kind).toBe('new');
+  });
+
+  it('이름은 앞의 3개까지만 두고 "외 N개"로 보여준다', () => {
+    let last = row();
+    for (const [i, t] of ['계란 30구', '대파', '두부', '콩나물'].entries()) {
+      const d = decideGrouping(last, input({ entityId: `x${i}`, title: t }), last.updatedAt + 1000);
+      if (d.kind !== 'merge') throw new Error('묶여야 한다');
+      last = { ...last, count: d.count, summary: d.summary, updatedAt: last.updatedAt + 1000 };
+    }
+    expect(activitySentence('준호', last)).toBe('준호님이 살 것 5개 추가 · 우유, 계란 30구, 대파 외 2개');
+  });
+
+  it('같은 메모의 수정은 10분 안이면 한 건', () => {
+    const note = row({ action: 'update', entityType: 'note', entityId: 'n1', parentId: null });
+    const next = input({ action: 'update', entityType: 'note', entityId: 'n1', parentId: null, title: '여행 준비' });
+    expect(decideGrouping(note, next, 1_000_000 + 9 * 60_000).kind).toBe('touch');
+    expect(decideGrouping(note, next, 1_000_000 + 11 * 60_000).kind).toBe('new');
+    // 다른 메모 수정은 합치지 않는다.
+    expect(decideGrouping(note, { ...next, entityId: 'n2' }, 1_000_100).kind).toBe('new');
+  });
+
+  it('할 일 여러 개를 빠르게 추가하면 한 줄로 합친다', () => {
+    const todo = row({ entityType: 'todo', parentId: null, summary: buildSummary({ title: '세탁소' }) });
+    const d = decideGrouping(todo, input({ entityType: 'todo', parentId: null, title: '은행', context: undefined }), 1_000_500);
+    expect(d.kind).toBe('merge');
+  });
+
+  it('문장 만들기', () => {
+    expect(formatActivity({ action: 'complete', entityType: 'todo', count: 1, summary: buildSummary({ title: '세탁소 가기' }) }))
+      .toBe('할 일 완료 · 세탁소 가기');
+    expect(formatActivity({ action: 'candidate_choose', entityType: 'todo', count: 1, summary: buildSummary({ title: '여행지', context: '여행지', result: '가평' }) }))
+      .toBe('후보 확정 · 여행지 → 가평');
+    expect(formatActivity({ action: 'use', entityType: 'gifticon', count: 1, summary: buildSummary({ title: '스타벅스 아메리카노' }) }))
+      .toBe('기프티콘 사용 · 스타벅스 아메리카노');
+  });
+});
+
+describe('화면 문구(views)', () => {
+  const item = (over: Partial<SyncItem>): SyncItem => ({
+    id: Math.random().toString(36), type: 'shopping', listId: 'L', title: '', bodyPreview: null, hasBody: false, candidateCount: 0,
+    chosenLabel: null, done: false, doneAt: null, dueDate: null, quantity: 1, pinned: false, createdBy: 'a', updatedBy: 'a',
+    createdAt: 0, updatedAt: 0, ...over,
+  });
+  const list = (over: Partial<SyncShoppingList>): SyncShoppingList => ({
+    id: 'L', title: '이마트', shopDate: null, finishedAt: null, createdBy: 'a', updatedBy: 'a', createdAt: 0, updatedAt: 0, ...over,
+  });
+
+  it('완료 보관함 주 이름: 그 주 일요일이 속한 달, 1일이 든 주가 첫째 주', () => {
+    // 2026-11-01은 일요일. 10/26(월)~11/1(일)이 11월 첫째 주.
+    expect(weekOfMonthLabel('2026-10-26')).toBe('11월 첫째 주');
+    expect(weekOfMonthLabel('2026-11-16')).toBe('11월 넷째 주');
+    expect(weekOfMonthLabel('2026-11-23')).toBe('11월 다섯째 주');
+    expect(weekOfMonthLabel('2026-11-30')).toBe('12월 첫째 주');
+  });
+
+  it('장보기 카드: 앞 3개와 수량, 날짜 표시', () => {
+    const items = [
+      item({ title: '우유', quantity: 2, createdAt: 1 }),
+      item({ title: '계란 30구', createdAt: 2 }),
+      item({ title: '대파', createdAt: 3 }),
+      item({ title: '두부', createdAt: 4 }),
+      item({ title: '양파', createdAt: 5, done: true }),
+    ];
+    const s = summarizeList(list({ shopDate: '2026-12-05' }), items, '2026-12-04');
+    expect(s.preview).toBe('우유 ×2 · 계란 30구 · 대파 외 1개');
+    expect(s.dateLabel).toBe('12/5 (토) · 내일');
+    expect([s.done, s.total]).toEqual([1, 5]);
+    expect(summarizeList(list({ shopDate: '2026-12-01' }), [], '2026-12-04')).toMatchObject({ dateLabel: '12/1 (화) · 지남', overdue: true });
+    expect(summarizeList(list({ shopDate: '2026-11-29', finishedAt: 1 }), [], '2026-12-04').dateLabel).toBe('11/29 (일) · 끝남');
+    expect(summarizeList(list({}), [], '2026-12-04').dateLabel).toBe('날짜 미정');
+  });
+
+  it('다가오는 장보기: 지난 것 맨 위, 날짜 가까운 순, 날짜 없는 것 뒤', () => {
+    const lists = [
+      list({ id: 'none', shopDate: null }),
+      list({ id: 'later', shopDate: '2026-12-10' }),
+      list({ id: 'past', shopDate: '2026-12-01' }),
+      list({ id: 'soon', shopDate: '2026-12-05' }),
+      list({ id: 'done', shopDate: '2026-12-02', finishedAt: 1 }),
+    ];
+    expect(upcomingLists(lists, [], '2026-12-04').map((s) => s.list.id)).toEqual(['past', 'soon', 'later', 'none']);
+  });
+
+  it('기프티콘 구역과 D-day', () => {
+    const g = (id: string, expiresOn: string, usedAt: number | null = null): SyncGifticon => ({
+      id, name: id, brand: 'b', thumbName: null, imageName: null, barcodeValue: null, barcodeFormat: null, expiresOn, memo: null,
+      usedAt, usedBy: null, createdBy: 'a', createdAt: 0, updatedAt: 0,
+    });
+    const s = gifticonSections([g('a', '2026-12-10'), g('b', '2026-12-04'), g('c', '2027-01-01'), g('d', '2026-12-01'), g('e', '2026-12-05', 1)], '2026-12-04');
+    expect(s.soon.map((x) => x.id)).toEqual(['b', 'a']);
+    expect(s.later.map((x) => x.id)).toEqual(['c']);
+    expect(s.expired.map((x) => x.id)).toEqual(['d']);
+    expect(gifticonDday('2026-12-04', '2026-12-04')).toBe('오늘까지');
+    expect(gifticonDday('2026-12-03', '2026-12-04')).toBe('만료됨');
+    expect(gifticonDday('2026-12-10', '2026-12-04')).toBe('D-6');
+    expect(groupDigits('9012345678901234')).toBe('9012 3456 7890 1234');
   });
 });

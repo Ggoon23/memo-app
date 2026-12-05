@@ -1,19 +1,27 @@
 import { randomUUID } from 'node:crypto';
-import { and, eq, gt, isNull, ne } from 'drizzle-orm';
+import path from 'node:path';
+import { and, eq, gt, ne } from 'drizzle-orm';
 import { Hono } from 'hono';
-import type { Context } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { streamSSE } from 'hono/streaming';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { z } from 'zod';
-import { isDateString } from '@memo/shared';
 import type { MeResponse, UserInfo } from '@memo/shared';
+import { ActivityLog } from './activity.ts';
 import {
   AttemptLimiter, SESSION_MAX_AGE_SEC, checkSession, createSession, findUserByInviteCode, sha256,
 } from './auth.ts';
+import type { Deps, Env } from './ctx.ts';
 import type { Db } from './db/index.ts';
-import { activity, activityReads, items, sessions, shoppingLists, users } from './db/schema.ts';
+import { activity, activityReads, sessions, users } from './db/schema.ts';
 import { Hub } from './hub.ts';
+import { registerAccountRoutes } from './routes/account.ts';
+import { registerCalendarRoutes } from './routes/calendar.ts';
+import { registerGifticonRoutes } from './routes/gifticons.ts';
+import { registerItemRoutes } from './routes/items.ts';
+import { registerShoppingRoutes } from './routes/shopping.ts';
 import { readSync } from './sync.ts';
 
 export interface AppOptions {
@@ -23,43 +31,29 @@ export interface AppOptions {
   /** 테스트에서 시각을 고정할 때 쓴다 */
   now?: () => number;
   hub?: Hub;
+  log?: ActivityLog;
+  /** 기프티콘 이미지 폴더. 기본값: 운영은 DATA_DIR/uploads */
+  uploadsDir?: string;
+  vapidPublicKey?: string | null;
+  onCalendarSourceChanged?: (userId: string) => void;
 }
-
-type Env = { Variables: { userId: string; sessionId: string } };
 
 /** 세션 없이 열 수 있는 API */
 const PUBLIC_API = new Set(['/api/invite', '/api/auth-check']);
 /** 앱 화면 주소. 세션 없이 오면 /invite로 보낸다. 화면을 추가하면 여기에도 넣는다. */
 const APP_ROUTES = ['/', '/calendar', '/gifticons', '/more', '/memo', '/todo', '/shopping', '/new'];
 
-const dateString = z.string().refine(isDateString, '날짜 형식이 아닙니다');
-const idString = z.string().min(8).max(64).regex(/^[A-Za-z0-9_-]+$/);
-
-const createItemSchema = z.strictObject({
-  id: idString,
-  type: z.enum(['todo', 'shopping', 'note']),
-  listId: idString.nullish(),
-  title: z.string().trim().max(200),
-  body: z.string().max(20_000).nullish(),
-  dueDate: dateString.nullish(),
-  quantity: z.number().int().min(1).max(99).optional(),
-  pinned: z.boolean().optional(),
-});
-
-const patchItemSchema = z.strictObject({
-  title: z.string().trim().max(200).optional(),
-  body: z.string().max(20_000).nullable().optional(),
-  done: z.boolean().optional(),
-  dueDate: dateString.nullable().optional(),
-  quantity: z.number().int().min(1).max(99).optional(),
-  pinned: z.boolean().optional(),
-});
+/** 계획서 3.2절: 요청 본문 크기 제한 */
+const JSON_MAX = 100 * 1024;
+const UPLOAD_MAX = 1.5 * 1024 * 1024;
+const isUpload = (c: Context) => c.req.method === 'POST' && c.req.path === '/api/gifticons';
 
 export function createApp(opts: AppOptions) {
   const { db } = opts;
   const isProd = opts.isProd ?? false;
   const now = opts.now ?? Date.now;
   const hub = opts.hub ?? new Hub();
+  const log = opts.log ?? new ActivityLog(db, hub, now);
   const limiter = new AttemptLimiter();
   const cookieName = isProd ? '__Host-sid' : 'sid';
 
@@ -87,16 +81,16 @@ export function createApp(opts: AppOptions) {
     });
   };
 
-  const connIdOf = (c: Context): string | null => c.req.header('x-conn-id') ?? null;
-
   app.onError((err, c) => {
     console.error('[오류]', c.req.method, c.req.path, err instanceof Error ? err.message : err);
     return c.body(null, 500);
   });
   app.notFound((c) => c.body(null, 404));
 
-  // 계획서 3.2절: 상태를 바꾸는 요청은 Origin이 자기 도메인인지 확인한다.
-  app.use('/api/*', async (c, next) => {
+  // 계획서 3.2절: 상태를 바꾸는 요청은 Origin이 자기 도메인인지 확인하고, 본문은 JSON(업로드만 multipart)만 받는다.
+  const jsonLimit = bodyLimit({ maxSize: JSON_MAX, onError: (c) => c.body(null, 413) });
+  const uploadLimit = bodyLimit({ maxSize: UPLOAD_MAX, onError: (c) => c.body(null, 413) });
+  app.use('/api/*', (async (c, next) => {
     if (!['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
       const origin = c.req.header('origin');
       const host = c.req.header('x-forwarded-host') ?? c.req.header('host');
@@ -111,12 +105,20 @@ export function createApp(opts: AppOptions) {
       } else if (isProd) {
         return c.body(null, 403);
       }
+      const type = c.req.header('content-type') ?? '';
+      const length = c.req.header('content-length');
+      const hasBody = length !== '0' && (length != null || c.req.header('transfer-encoding') != null || type !== '');
+      if (isUpload(c)) {
+        if (!type.startsWith('multipart/form-data')) return c.body(null, 415);
+      } else if (hasBody && !type.startsWith('application/json')) {
+        return c.body(null, 415);
+      }
     }
-    await next();
-  });
+    return (isUpload(c) ? uploadLimit : jsonLimit)(c, next);
+  }) as MiddlewareHandler<Env>);
 
-  // 세션 확인. 없으면 본문 없는 401.
-  app.use('/api/*', async (c, next) => {
+  // 세션 확인. 없으면 본문 없는 401. 이미지(/files/*)도 같다.
+  const requireSession: MiddlewareHandler<Env> = async (c, next) => {
     if (PUBLIC_API.has(c.req.path)) return next();
     const token = getCookie(c, cookieName);
     const session = checkSession(db, token, now());
@@ -125,7 +127,9 @@ export function createApp(opts: AppOptions) {
     c.set('userId', session.userId);
     c.set('sessionId', session.sessionId);
     await next();
-  });
+  };
+  app.use('/api/*', requireSession);
+  app.use('/files/*', requireSession);
 
   // ── 인증 ─────────────────────────────────────────────
 
@@ -222,84 +226,18 @@ export function createApp(opts: AppOptions) {
     });
   });
 
-  // ── 항목(할 일, 살 것, 메모): 기본 생성·수정·삭제 ─────────────
-  // 후보, 상세 조회, 보관함, 활동 기록은 계획서 10장의 2단계 이후에 붙인다.
-
-  app.post('/api/items', async (c) => {
-    const parsed = createItemSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'invalid_input' }, 400);
-    const input = parsed.data;
-    const userId = c.get('userId');
-    const t = now();
-
-    // 같은 id로 다시 오면 기존 행을 돌려준다(재시도 안전, 계획서 3.3절).
-    const existing = db.select({ id: items.id, updatedAt: items.updatedAt }).from(items).where(eq(items.id, input.id)).get();
-    if (existing) return c.json(existing);
-
-    if (input.type === 'shopping') {
-      if (!input.listId) return c.json({ error: 'list_required' }, 400);
-      const list = db
-        .select({ id: shoppingLists.id })
-        .from(shoppingLists)
-        .where(and(eq(shoppingLists.id, input.listId), isNull(shoppingLists.deletedAt)))
-        .get();
-      if (!list) return c.json({ error: 'list_not_found' }, 400);
-    }
-    if (input.type !== 'note' && input.title.length === 0) return c.json({ error: 'title_required' }, 400);
-
-    db.insert(items).values({
-      id: input.id,
-      type: input.type,
-      listId: input.type === 'shopping' ? input.listId! : null,
-      title: input.title,
-      body: input.body ?? null,
-      dueDate: input.type === 'todo' ? (input.dueDate ?? null) : null,
-      quantity: input.quantity ?? 1,
-      pinned: input.pinned ?? false,
-      createdBy: userId,
-      updatedBy: userId,
-      createdAt: t,
-      updatedAt: t,
-    }).run();
-    hub.broadcast(['items'], connIdOf(c));
-    return c.json({ id: input.id, updatedAt: t }, 201);
-  });
-
-  app.patch('/api/items/:id', async (c) => {
-    const parsed = patchItemSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'invalid_input' }, 400);
-    const id = c.req.param('id');
-    const row = db.select().from(items).where(and(eq(items.id, id), isNull(items.deletedAt))).get();
-    if (!row) return c.body(null, 404);
-    const input = parsed.data;
-    const t = now();
-    const patch: Partial<typeof items.$inferInsert> = { updatedAt: t, updatedBy: c.get('userId') };
-    if (input.title !== undefined) patch.title = input.title;
-    if (input.body !== undefined) patch.body = input.body;
-    if (input.dueDate !== undefined) patch.dueDate = input.dueDate;
-    if (input.quantity !== undefined) patch.quantity = input.quantity;
-    if (input.pinned !== undefined) patch.pinned = input.pinned;
-    if (input.done !== undefined && input.done !== row.done) {
-      patch.done = input.done;
-      patch.doneAt = input.done ? t : null;
-    }
-    db.update(items).set(patch).where(eq(items.id, id)).run();
-    // 메모 자동 저장처럼 같은 항목이 계속 바뀌면 신호를 10초에 한 번으로 줄인다.
-    if (row.type === 'note') hub.broadcastThrottled(`item:${id}`, ['items', `detail:${id}`], connIdOf(c));
-    else hub.broadcast(['items', `detail:${id}`], connIdOf(c));
-    return c.json({ id, updatedAt: t });
-  });
-
-  app.delete('/api/items/:id', (c) => {
-    const id = c.req.param('id');
-    const row = db.select({ id: items.id }).from(items).where(and(eq(items.id, id), isNull(items.deletedAt))).get();
-    if (!row) return c.body(null, 404);
-    const t = now();
-    // 삭제도 updated_at을 올려야 변경분 동기화에 잡힌다.
-    db.update(items).set({ deletedAt: t, updatedAt: t, updatedBy: c.get('userId') }).where(eq(items.id, id)).run();
-    hub.broadcast(['items'], connIdOf(c));
-    return c.json({ id, updatedAt: t });
-  });
+  // ── 기능별 라우트 ─────────────────────────────────────
+  const deps: Deps = {
+    db, hub, now, log,
+    uploadsDir: opts.uploadsDir ?? path.resolve('data', 'uploads'),
+    vapidPublicKey: opts.vapidPublicKey ?? null,
+    onCalendarSourceChanged: opts.onCalendarSourceChanged,
+  };
+  registerItemRoutes(app, deps);
+  registerShoppingRoutes(app, deps);
+  registerGifticonRoutes(app, deps);
+  registerCalendarRoutes(app, deps);
+  registerAccountRoutes(app, deps);
 
   return app;
 }

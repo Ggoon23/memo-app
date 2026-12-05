@@ -1,9 +1,210 @@
-import { Placeholder, Screen } from '../components/Screen.tsx';
+// 캘린더(Figma D2). 색은 사람: 구글 일정은 그 캘린더 주인, 할 일·장보기는 만든 사람(계획서 8.5절).
+import { addDays, formatLongDate, formatShortDate, hasTodoDetail, todayKST } from '@memo/shared';
+import type { CalendarEventInfo } from '@memo/shared';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import { EmptyState, IconButton, SectionLabel } from '../components/ui.tsx';
+import { useData } from '../lib/data.ts';
+import { useNow } from '../lib/format.ts';
+import { go } from '../lib/nav.ts';
+import { useCalendarMonth } from '../lib/queries.ts';
+import { usePeople } from '../lib/users.ts';
+
+const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+
+interface Entry {
+  key: string;
+  date: string;
+  /** 정렬용: 종일은 '', 시간 일정은 'HH:MM' */
+  time: string;
+  title: string;
+  /** '14:00 – 15:00', '하루 종일' */
+  when: string;
+  source: string;
+  userId: string;
+  open?: () => void;
+}
+
+function monthOf(date: string) {
+  return date.slice(0, 7);
+}
+
+function shiftMonth(month: string, delta: number): string {
+  const [y, m] = month.split('-').map(Number) as [number, number];
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return d.toISOString().slice(0, 7);
+}
+
+function googleEntries(events: CalendarEventInfo[], name: (id: string) => string): Entry[] {
+  const out: Entry[] = [];
+  for (const e of events) {
+    // 여러 날에 걸친 일정은 날마다 넣는다(최대 62일).
+    let d = e.startDate;
+    for (let i = 0; i < 62 && d <= e.endDate; i++, d = addDays(d, 1)) {
+      const first = d === e.startDate;
+      const last = d === e.endDate;
+      const when = e.allDay || (!first && !last)
+        ? '하루 종일'
+        : first && last
+          ? `${e.startTime ?? ''}${e.endTime ? ` – ${e.endTime}` : ''}`
+          : first ? `${e.startTime ?? ''}부터` : `${e.endTime ?? ''}까지`;
+      out.push({
+        key: `${e.id}:${d}`, date: d, time: e.allDay || !first ? '' : e.startTime ?? '', title: e.title, when,
+        source: `구글 캘린더 (${name(e.sourceUserId)})`, userId: e.sourceUserId,
+      });
+    }
+  }
+  return out;
+}
 
 export default function CalendarScreen() {
+  const now = useNow();
+  const today = todayKST(now);
+  const people = usePeople();
+  const data = useData();
+  const [month, setMonth] = useState(() => monthOf(today));
+  const [selected, setSelected] = useState(today);
+  const cur = useCalendarMonth(month);
+  const next = useCalendarMonth(shiftMonth(month, 1));
+  const touch = useRef<number | null>(null);
+
+  const entries = useMemo(() => {
+    const list: Entry[] = googleEntries([...(cur.data ?? []), ...(next.data ?? [])], people.name);
+    for (const i of Object.values(data.items)) {
+      if (i.type !== 'todo' || i.done || !i.dueDate) continue;
+      list.push({
+        key: `t:${i.id}`, date: i.dueDate, time: '', title: i.title, when: '하루 종일', source: '할 일', userId: i.createdBy,
+        open: () => go(hasTodoDetail(i) ? `/todo/${i.id}` : `/todo/${i.id}/edit`),
+      });
+    }
+    for (const l of Object.values(data.shoppingLists)) {
+      if (l.finishedAt != null || !l.shopDate) continue;
+      list.push({
+        key: `s:${l.id}`, date: l.shopDate, time: '', title: l.title, when: '하루 종일', source: '장보기', userId: l.createdBy,
+        open: () => go(`/shopping/${l.id}`),
+      });
+    }
+    // 같은 일정이 두 달 응답에 겹칠 수 있다.
+    const seen = new Set<string>();
+    return list
+      .filter((e) => (seen.has(e.key) ? false : (seen.add(e.key), true)))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
+  }, [cur.data, next.data, data.items, data.shoppingLists, people.name]);
+
+  const byDate = useMemo(() => {
+    const m = new Map<string, Entry[]>();
+    for (const e of entries) m.set(e.date, [...(m.get(e.date) ?? []), e]);
+    return m;
+  }, [entries]);
+
+  // 달력 칸: 그 달 1일이 든 주의 일요일부터 6주 또는 필요한 만큼
+  const first = `${month}-01`;
+  const start = addDays(first, -new Date(first + 'T00:00:00Z').getUTCDay());
+  const last = addDays(`${shiftMonth(month, 1)}-01`, -1);
+  const days: string[] = [];
+  for (let d = start; d <= last || days.length % 7 !== 0; d = addDays(d, 1)) days.push(d);
+
+  const [y, m] = month.split('-').map(Number);
+  const dayList = byDate.get(selected) ?? [];
+  const upcoming = entries.filter((e) => e.date > selected).slice(0, 5);
+  const move = (delta: number) => {
+    const nm = shiftMonth(month, delta);
+    setMonth(nm);
+    setSelected(monthOf(today) === nm ? today : `${nm}-01`);
+  };
+
   return (
-    <Screen title="캘린더">
-      <Placeholder>캘린더는 5단계에서 만듭니다 (Figma D2)</Placeholder>
-    </Screen>
+    <div
+      className="mx-auto flex min-h-full w-full max-w-[640px] flex-col"
+      onTouchStart={(e) => (touch.current = e.touches[0]!.clientX)}
+      onTouchEnd={(e) => {
+        const s = touch.current;
+        touch.current = null;
+        if (s == null) return;
+        const dx = e.changedTouches[0]!.clientX - s;
+        if (Math.abs(dx) > 70) move(dx < 0 ? 1 : -1);
+      }}
+    >
+      <header className="flex items-center gap-(--space-16) px-(--space-20) pt-[calc(var(--space-20)+env(safe-area-inset-top))] pb-(--space-8)">
+        <h1 className="flex-1 text-[26px] font-bold leading-[1.4]">{y}년 {m}월</h1>
+        <IconButton label="이전 달" onClick={() => move(-1)}>
+          <ChevronLeft size={22} />
+        </IconButton>
+        <IconButton label="다음 달" onClick={() => move(1)}>
+          <ChevronRight size={22} />
+        </IconButton>
+      </header>
+      <div className="grid grid-cols-7 px-(--space-8) pb-(--space-12)" role="grid" aria-label={`${y}년 ${m}월`}>
+        {WEEK.map((w, i) => (
+          <span key={w} className={`py-(--space-8) text-center text-[12px] font-medium ${i === 0 ? 'text-danger' : 'text-text-muted'}`}>
+            {w}
+          </span>
+        ))}
+        {days.map((d, i) => {
+          const inMonth = monthOf(d) === month;
+          const isToday = d === today;
+          const isSel = d === selected;
+          const dots = (byDate.get(d) ?? []).slice(0, 3);
+          return (
+            <button
+              key={d}
+              type="button"
+              aria-label={`${formatLongDate(d)}${dots.length ? `, 일정 ${byDate.get(d)!.length}개` : ''}`}
+              aria-pressed={isSel}
+              onClick={() => (inMonth ? setSelected(d) : (setMonth(monthOf(d)), setSelected(d)))}
+              className="flex h-[52px] flex-col items-center gap-[3px] pt-(--space-4)"
+            >
+              <span
+                className={`flex size-8 items-center justify-center rounded-full text-[16px] ${
+                  isSel ? 'bg-accent font-bold text-on-accent' : isToday ? 'font-bold text-accent ring-[1.5px] ring-accent' : ''
+                } ${!isSel && !inMonth ? 'opacity-30' : ''} ${!isSel && !isToday && i % 7 === 0 ? 'text-danger' : ''}`}
+              >
+                {Number(d.slice(8))}
+              </span>
+              <span className="flex h-[5px] gap-[3px]">
+                {dots.map((e) => (
+                  <span key={e.key} className="size-[5px] rounded-full" style={{ background: people.color(e.userId) }} />
+                ))}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex flex-col gap-(--space-12) border-t border-border px-(--space-16) pt-(--space-16) pb-(--space-24)">
+        <SectionLabel>
+          {formatLongDate(selected)}
+          {selected === today ? ' · 오늘' : ''}
+        </SectionLabel>
+        {cur.isError && <p className="text-[13px] text-danger">구글 캘린더 일정을 불러오지 못했어요</p>}
+        {dayList.length > 0 ? dayList.map((e) => <EntryCard key={e.key} e={e} />) : <p className="text-[14px] text-text-muted">일정이 없어요</p>}
+        <SectionLabel>다가오는 일정</SectionLabel>
+        {upcoming.length > 0 ? (
+          upcoming.map((e) => <EntryCard key={e.key} e={e} showDate />)
+        ) : (
+          <EmptyState title="다가오는 일정이 없어요" hint="더보기 > 구글 캘린더 연결에서 일정을 가져올 수 있어요" />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function EntryCard({ e, showDate }: { e: Entry; showDate?: boolean }) {
+  const people = usePeople();
+  const when = showDate ? `${formatShortDate(e.date)}${e.when === '하루 종일' ? '' : ` ${e.when}`}` : e.when;
+  return (
+    <button
+      type="button"
+      disabled={!e.open}
+      onClick={e.open}
+      className="flex items-stretch gap-(--space-12) rounded-md bg-surface px-(--space-16) py-(--space-12) text-left"
+    >
+      <span aria-hidden className="w-1 shrink-0 rounded-full" style={{ background: people.color(e.userId) }} />
+      <span className="flex min-w-0 flex-col leading-[1.4]">
+        <span className="break-words text-[15px] font-bold">{e.title}</span>
+        <span className="text-[12px] text-text-muted">
+          {when} · {e.source}
+        </span>
+      </span>
+    </button>
   );
 }

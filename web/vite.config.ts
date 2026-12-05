@@ -55,6 +55,8 @@ export default defineConfig({
         navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/invite/, /^\/api\//, /^\/files\//],
         cleanupOutdatedCaches: true,
+        // 푸시 받기와 알림 누르기(계획서 8.7절)
+        importScripts: ['/push-sw.js'],
         runtimeCaching: [
           {
             urlPattern: ({ url, sameOrigin }) => sameOrigin && url.pathname.startsWith('/assets/'),

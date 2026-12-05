@@ -1,9 +1,12 @@
 // 목록 데이터와 동기화(계획서 6.3절, 5.2절 6~9번).
 // 서버에서 목록을 받는 길은 syncNow 하나뿐이다. 화면은 캐시만 읽고, 변경은 캐시를 먼저 고친 뒤 서버에 보낸다.
 import { QueryClient, useQuery } from '@tanstack/react-query';
-import type { ItemType, MeResponse, SyncGifticon, SyncItem, SyncResponse, SyncShoppingList } from '@memo/shared';
+import type {
+  ItemType, MeResponse, MutationResult, SyncGifticon, SyncItem, SyncResponse, SyncShoppingList,
+} from '@memo/shared';
 import { api } from './api.ts';
 import { loadLocal, saveLocal } from './local.ts';
+import { toast } from './toast.ts';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -38,6 +41,7 @@ const DATA_KEY = ['data'] as const;
 const ME_KEY = ['me'] as const;
 
 export const getData = (): AppData => queryClient.getQueryData<AppData>(DATA_KEY) ?? EMPTY;
+export const getMe = (): MeResponse | undefined => queryClient.getQueryData<MeResponse>(ME_KEY);
 
 function setData(next: AppData) {
   queryClient.setQueryData(DATA_KEY, next);
@@ -55,6 +59,13 @@ export function useMe(): MeResponse | undefined {
 export function setMe(me: MeResponse) {
   queryClient.setQueryData(ME_KEY, me);
   void saveLocal('me', me);
+}
+
+/** 내 id. 로그인 뒤에만 부른다. */
+export function myId(): string {
+  const me = getMe();
+  if (!me) throw new Error('로그인 정보가 없습니다');
+  return me.me.id;
 }
 
 /** 기기에 저장해 둔 데이터를 먼저 올린다. 저장된 내 정보가 있으면 돌려준다. */
@@ -117,80 +128,70 @@ export function syncNow(): Promise<void> {
   return syncing;
 }
 
-// ── 변경: 캐시를 먼저 고치고, 서버 응답으로 updatedAt만 맞춘다. 목록을 다시 받지 않는다. ──
+// ── 캐시 고치기 ──
 
-function putItem(item: SyncItem) {
+type Table = 'items' | 'shoppingLists' | 'gifticons';
+type Row<T extends Table> = AppData[T][string];
+
+export function putRows<T extends Table>(table: T, rows: Row<T>[]) {
+  if (rows.length === 0) return;
   const cur = getData();
-  setData({ ...cur, items: { ...cur.items, [item.id]: item } });
+  setData({ ...cur, [table]: { ...cur[table], ...byId(rows as { id: string }[]) } });
 }
 
-function dropItem(id: string) {
+export function dropRows(table: Table, ids: string[]) {
+  if (ids.length === 0) return;
   const cur = getData();
-  const { [id]: _gone, ...rest } = cur.items;
-  setData({ ...cur, items: rest });
+  const next = { ...cur[table] };
+  for (const id of ids) delete next[id];
+  setData({ ...cur, [table]: next });
 }
 
-export async function createItem(input: {
-  type: ItemType;
-  title: string;
-  userId: string;
-  listId?: string;
-  dueDate?: string | null;
-  quantity?: number;
-}): Promise<string> {
-  const id = crypto.randomUUID();
-  const now = Date.now();
-  putItem({
-    id,
-    type: input.type,
-    listId: input.listId ?? null,
-    title: input.title,
-    bodyPreview: input.type === 'note' ? '' : null,
-    hasBody: false,
-    candidateCount: 0,
-    chosenLabel: null,
-    done: false,
-    doneAt: null,
-    dueDate: input.dueDate ?? null,
-    quantity: input.quantity ?? 1,
-    pinned: false,
-    createdBy: input.userId,
-    updatedBy: input.userId,
-    createdAt: now,
-    updatedAt: now,
-  });
-  try {
-    const { userId: _u, ...body } = input;
-    const res = await api<{ id: string; updatedAt: number }>('/api/items', { method: 'POST', body: { id, ...body } });
-    const saved = getData().items[id];
-    if (saved) putItem({ ...saved, updatedAt: res.updatedAt });
-  } catch (e) {
-    dropItem(id);
-    throw e;
-  }
-  return id;
+export function setCounts(patch: Partial<AppData['counts']>) {
+  const cur = getData();
+  setData({ ...cur, counts: { ...cur.counts, ...patch } });
 }
 
-export async function patchItem(
-  id: string,
-  patch: Partial<Pick<SyncItem, 'title' | 'done' | 'dueDate' | 'quantity' | 'pinned'>>,
-  userId: string,
-): Promise<void> {
-  const before = getData().items[id];
-  if (!before) return;
-  const now = Date.now();
-  const next: SyncItem = { ...before, ...patch, updatedBy: userId, updatedAt: now };
-  if (patch.done !== undefined && patch.done !== before.done) next.doneAt = patch.done ? now : null;
-  putItem(next);
+/**
+ * 낙관적 변경의 공통 흐름(계획서 8장 첫머리): 화면에 먼저 반영하고 서버에 보낸다.
+ * 실패하면 되돌리고 "저장하지 못했어요"를 띄운다. 성공하면 updatedAt만 맞춘다.
+ */
+export async function optimistic<T extends Table>(
+  table: T,
+  ids: string[],
+  apply: () => void,
+  send: () => Promise<MutationResult | void>,
+): Promise<boolean> {
+  const before = ids.map((id) => getData()[table][id]);
+  apply();
   try {
-    const res = await api<{ id: string; updatedAt: number }>(`/api/items/${id}`, { method: 'PATCH', body: patch });
-    const saved = getData().items[id];
-    if (saved) {
-      const doneChanged = patch.done !== undefined && patch.done !== before.done;
-      putItem({ ...saved, updatedAt: res.updatedAt, doneAt: doneChanged && saved.done ? res.updatedAt : saved.doneAt });
+    const res = await send();
+    if (res && 'updatedAt' in res) {
+      const saved = getData()[table][res.id];
+      if (saved) putRows(table, [{ ...saved, updatedAt: res.updatedAt } as Row<T>]);
     }
-  } catch (e) {
-    putItem(before);
-    throw e;
+    return true;
+  } catch {
+    // 되돌리기: 원래 없던 행은 지우고, 있던 행은 원래 값으로.
+    const restore = before.filter((r): r is NonNullable<typeof r> => r != null) as Row<T>[];
+    const created = ids.filter((_, i) => before[i] == null);
+    putRows(table, restore);
+    dropRows(table, created);
+    toast('저장하지 못했어요');
+    return false;
   }
+}
+
+export const newId = (): string => crypto.randomUUID();
+
+// ── 항목(할 일, 살 것, 메모) ──
+
+export function blankItem(type: ItemType, fields: Partial<SyncItem>): SyncItem {
+  const now = Date.now();
+  const me = myId();
+  return {
+    id: newId(), type, listId: null, title: '', bodyPreview: type === 'note' ? '' : null, hasBody: false,
+    candidateCount: 0, chosenLabel: null, done: false, doneAt: null, dueDate: null, quantity: 1, pinned: false,
+    createdBy: me, updatedBy: me, createdAt: now, updatedAt: now, ...fields,
+  };
 }

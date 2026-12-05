@@ -1,0 +1,10 @@
+# /etc/systemd/system/backup.timer  (UTC 19:00 = 한국 04:00)
+[Unit]
+Description=memo-app daily backup
+
+[Timer]
+OnCalendar=*-*-* 19:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

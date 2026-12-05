@@ -14,7 +14,7 @@ type ItemRow = typeof items.$inferSelect;
 type ListRow = typeof shoppingLists.$inferSelect;
 type GifticonRow = typeof gifticons.$inferSelect;
 
-function toSyncItems(db: Db, rows: ItemRow[]): SyncItem[] {
+export function toSyncItems(db: Db, rows: ItemRow[]): SyncItem[] {
   const todoIds = rows.filter((r) => r.type === 'todo').map((r) => r.id);
   const counts = new Map<string, number>();
   const labels = new Map<string, string>();
@@ -57,14 +57,14 @@ function toSyncItems(db: Db, rows: ItemRow[]): SyncItem[] {
   }));
 }
 
-function toSyncList(r: ListRow): SyncShoppingList {
+export function toSyncList(r: ListRow): SyncShoppingList {
   return {
     id: r.id, title: r.title, shopDate: r.shopDate, finishedAt: r.finishedAt,
     createdBy: r.createdBy, updatedBy: r.updatedBy, createdAt: r.createdAt, updatedAt: r.updatedAt,
   };
 }
 
-function toSyncGifticon(r: GifticonRow): SyncGifticon {
+export function toSyncGifticon(r: GifticonRow): SyncGifticon {
   return {
     id: r.id, name: r.name, brand: r.brand, thumbName: r.thumbName, imageName: r.imageName,
     barcodeValue: r.barcodeValue, barcodeFormat: r.barcodeFormat, expiresOn: r.expiresOn, memo: r.memo,
