@@ -1,10 +1,10 @@
-// 메모 탭(Figma B1 할 일, C1 장보기, D0 메모, 시안 없는 "전체"). 위쪽 칩으로 바꾸고 좌우로 밀어도 바뀐다(계획서 7.1절).
+// 메모 탭(Figma B1 할 일, C1 장보기, D0 메모, 시안 없는 "전체"). 위쪽 칩으로 바꾼다(좌우로 밀어 바꾸는 동작은 쓰다 보니 불편해서 뺐다).
 import {
   dueLabel, hasTodoDetail, summarizeList, todayKST, todoHint, todoSections, upcomingLists,
 } from '@memo/shared';
 import type { SyncItem } from '@memo/shared';
 import { Archive, Search, X } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLocation } from 'wouter';
 import { MemoCard, ShoppingListCard, ListRow } from '../components/cards.tsx';
@@ -41,29 +41,8 @@ function matches(q: string, ...texts: (string | null | undefined)[]): boolean {
 export function MemoScreen() {
   const chip = useMemoChip();
   const [query, setQuery] = useState<string | null>(null);
-  const touch = useRef<{ x: number; y: number } | null>(null);
-
-  // 좌우로 밀어 칩 바꾸기. 세로 스크롤과 섞이지 않게 가로 이동이 충분히 클 때만.
-  const onTouchStart = (e: React.TouchEvent) => {
-    const t = e.touches[0]!;
-    touch.current = { x: t.clientX, y: t.clientY };
-  };
-  const onTouchEnd = (e: React.TouchEvent) => {
-    const s = touch.current;
-    touch.current = null;
-    if (!s) return;
-    const t = e.changedTouches[0]!;
-    const dx = t.clientX - s.x;
-    const dy = t.clientY - s.y;
-    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 2) return;
-    if ((e.target as HTMLElement).closest('input, textarea')) return;
-    const i = CHIPS.findIndex((c) => c.key === chip);
-    const next = CHIPS[i + (dx < 0 ? 1 : -1)];
-    if (next) memoChip.set(next.key);
-  };
-
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-[640px] flex-col" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+    <div className="mx-auto flex min-h-full w-full max-w-[640px] flex-col">
       <PageHeader
         title="메모"
         right={

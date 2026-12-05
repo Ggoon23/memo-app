@@ -1,7 +1,7 @@
 // 할 일 화면들: 완료 보관함(B2), 상세(B6), 새 할 일과 수정(B4, B5).
 import { dueLabel, formatLongDate, groupByDoneWeek, isHttpUrl, kstDate, shortenUrl, todayKST, todoHint } from '@memo/shared';
 import type { CandidateInfo, CandidateKind, SyncItem } from '@memo/shared';
-import { Calendar, Link2, Pencil, Pin, Plus, SquareCheck, X } from 'lucide-react';
+import { Calendar, Link2, Pencil, Pin, Plus, SquareCheck, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ListRow } from '../components/cards.tsx';
 import {
@@ -626,6 +626,22 @@ export function TodoEditScreen({ id }: { id?: string }) {
             </button>
             {!candsOk && <p className="text-[12px] text-danger">후보는 2개 이상 있어야 해요</p>}
           </section>
+        )}
+        {id && (
+          <button
+            type="button"
+            onClick={() => {
+              const cur = item ?? detail.data?.item;
+              if (!cur || !confirm('이 할 일을 삭제할까요?')) return;
+              void deleteItem(cur);
+              clearDraft(key);
+              // 상세 화면을 거쳐 왔어도 지운 할 일로 돌아가지 않게 목록으로 간다.
+              go('/', { replace: true });
+            }}
+            className="mt-(--space-8) flex min-h-12 items-center justify-center gap-(--space-8) rounded-md bg-surface text-[15px] font-medium text-danger"
+          >
+            <Trash2 size={18} aria-hidden /> 할 일 삭제
+          </button>
         )}
       </div>
     </div>

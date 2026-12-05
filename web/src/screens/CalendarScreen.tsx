@@ -1,14 +1,14 @@
-// 캘린더(Figma D2). 색은 사람: 구글 일정은 그 캘린더 주인, 할 일·장보기는 만든 사람(계획서 8.5절).
+// 캘린더(Figma D2). 색: 할 일·장보기는 만든 사람, 구글 일정은 공통 초록(제목이 사람 이름으로 시작하면 그 사람 색).
 import { addDays, formatLongDate, hasTodoDetail, todayKST } from '@memo/shared';
 import type { CalendarEventInfo } from '@memo/shared';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
 import { IconButton, SectionLabel } from '../components/ui.tsx';
-import { useData } from '../lib/data.ts';
+import { useData, useMe } from '../lib/data.ts';
 import { useNow } from '../lib/format.ts';
 import { go } from '../lib/nav.ts';
 import { useCalendarMonth } from '../lib/queries.ts';
-import { usePeople } from '../lib/users.ts';
+import { peopleOf } from '../lib/users.ts';
 
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 
@@ -22,8 +22,10 @@ interface Entry {
   when: string;
   /** '할 일', '장보기'. 구글 일정이면 빈 글 */
   kind: string;
-  /** 구글 일정은 그 캘린더 주인, 할 일·장보기는 만든 사람 */
-  userId: string;
+  /** 만든 사람 이름. 구글 일정은 빈 글(누구 캘린더인지 따로 적지 않는다) */
+  who: string;
+  /** CSS 색. 할 일·장보기는 만든 사람 색, 구글 일정은 공통 초록(제목이 사람 이름으로 시작하면 그 사람 색) */
+  color: string;
   open?: () => void;
 }
 
@@ -37,7 +39,7 @@ function shiftMonth(month: string, delta: number): string {
   return d.toISOString().slice(0, 7);
 }
 
-function googleEntries(events: CalendarEventInfo[]): Entry[] {
+function googleEntries(events: CalendarEventInfo[], colorOf: (title: string) => string): Entry[] {
   const out: Entry[] = [];
   for (const e of events) {
     // 여러 날에 걸친 일정은 날마다 넣는다(최대 62일).
@@ -50,7 +52,7 @@ function googleEntries(events: CalendarEventInfo[]): Entry[] {
         : first && last
           ? `${e.startTime ?? ''}${e.endTime ? ` – ${e.endTime}` : ''}`
           : first ? `${e.startTime ?? ''}부터` : `${e.endTime ?? ''}까지`;
-      out.push({ key: `${e.id}:${d}`, date: d, time: e.allDay || !first ? '' : e.startTime ?? '', title: e.title, when, kind: '', userId: e.sourceUserId });
+      out.push({ key: `${e.id}:${d}`, date: d, time: e.allDay || !first ? '' : e.startTime ?? '', title: e.title, when, kind: '', who: '', color: colorOf(e.title) });
     }
   }
   return out;
@@ -62,7 +64,8 @@ const CELL_MAX = 3;
 export default function CalendarScreen() {
   const now = useNow();
   const today = todayKST(now);
-  const people = usePeople();
+  const me = useMe();
+  const people = useMemo(() => peopleOf(me), [me]);
   const data = useData();
   const [month, setMonth] = useState(() => monthOf(today));
   const [selected, setSelected] = useState(today);
@@ -73,18 +76,23 @@ export default function CalendarScreen() {
   const touch = useRef<{ x: number; y: number } | null>(null);
 
   const entries = useMemo(() => {
-    const list: Entry[] = googleEntries([...(prev.data ?? []), ...(cur.data ?? []), ...(next.data ?? [])]);
+    const list: Entry[] = googleEntries([...(prev.data ?? []), ...(cur.data ?? []), ...(next.data ?? [])], (title) => {
+      // 제목이 'Tg 병원'처럼 사람 이름으로 시작하면 그 사람 색, 아니면 공통 초록.
+      const t = title.trimStart().toLowerCase();
+      const owner = [people.me, people.partner].find((u) => u != null && t.startsWith(u.name.toLowerCase()));
+      return owner ? people.color(owner.id) : 'var(--color-accent)';
+    });
     for (const i of Object.values(data.items)) {
       if (i.type !== 'todo' || i.done || !i.dueDate) continue;
       list.push({
-        key: `t:${i.id}`, date: i.dueDate, time: '', title: i.title, when: '', kind: '할 일', userId: i.createdBy,
+        key: `t:${i.id}`, date: i.dueDate, time: '', title: i.title, when: '', kind: '할 일', who: people.name(i.createdBy), color: people.color(i.createdBy),
         open: () => go(hasTodoDetail(i) ? `/todo/${i.id}` : `/todo/${i.id}/edit`),
       });
     }
     for (const l of Object.values(data.shoppingLists)) {
       if (l.finishedAt != null || !l.shopDate) continue;
       list.push({
-        key: `s:${l.id}`, date: l.shopDate, time: '', title: l.title, when: '', kind: '장보기', userId: l.createdBy,
+        key: `s:${l.id}`, date: l.shopDate, time: '', title: l.title, when: '', kind: '장보기', who: people.name(l.createdBy), color: people.color(l.createdBy),
         open: () => go(`/shopping/${l.id}`),
       });
     }
@@ -93,7 +101,7 @@ export default function CalendarScreen() {
     return list
       .filter((e) => (seen.has(e.key) ? false : (seen.add(e.key), true)))
       .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
-  }, [prev.data, cur.data, next.data, data.items, data.shoppingLists]);
+  }, [prev.data, cur.data, next.data, data.items, data.shoppingLists, me]);
 
   const byDate = useMemo(() => {
     const m = new Map<string, Entry[]>();
@@ -172,7 +180,7 @@ export default function CalendarScreen() {
                 <span
                   key={e.key}
                   className="overflow-hidden rounded-[3px] px-[3px] text-left text-[10px] leading-[15px] font-medium whitespace-nowrap text-on-accent"
-                  style={{ background: people.color(e.userId) }}
+                  style={{ background: e.color }}
                 >
                   {e.title}
                 </span>
@@ -195,9 +203,8 @@ export default function CalendarScreen() {
 }
 
 function EntryCard({ e }: { e: Entry }) {
-  const people = usePeople();
-  // 제목과 만든 사람만 보여준다. 시간이 있는 일정은 시간도, 할 일·장보기는 종류도 붙인다.
-  const sub = [people.name(e.userId), e.when, e.kind].filter(Boolean).join(' · ');
+  // 할 일·장보기는 만든 사람과 종류를, 시간이 있는 일정은 시간을 붙인다. 구글 종일 일정은 제목만.
+  const sub = [e.who, e.when, e.kind].filter(Boolean).join(' · ');
   return (
     <button
       type="button"
@@ -205,10 +212,10 @@ function EntryCard({ e }: { e: Entry }) {
       onClick={e.open}
       className="flex items-stretch gap-(--space-12) rounded-md bg-surface px-(--space-16) py-(--space-12) text-left"
     >
-      <span aria-hidden className="w-1 shrink-0 rounded-full" style={{ background: people.color(e.userId) }} />
+      <span aria-hidden className="w-1 shrink-0 rounded-full" style={{ background: e.color }} />
       <span className="flex min-w-0 flex-col leading-[1.4]">
         <span className="break-words text-[15px] font-bold">{e.title}</span>
-        <span className="text-[12px] text-text-muted">{sub}</span>
+        {sub && <span className="text-[12px] text-text-muted">{sub}</span>}
       </span>
     </button>
   );
