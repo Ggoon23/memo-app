@@ -3,6 +3,7 @@ import {
   addDays, archiveCutoffMs, diffDays, formatShortDate, isArchived, isDateString, kstDate,
   relativeDayLabel, thisWeekend, todayKST, weekdayKo,
 } from './time.ts';
+import { findExpiryDate } from './expiry.ts';
 import { parseShoppingInput } from './quantity.ts';
 import { isHttpUrl, linkify, shortenUrl } from './link.ts';
 import { matchesBrand, searchBrands, toChosung } from './chosung.ts';
@@ -248,5 +249,25 @@ describe('화면 문구(views)', () => {
     expect(gifticonDday('2026-12-03', '2026-12-04')).toBe('만료됨');
     expect(gifticonDday('2026-12-10', '2026-12-04')).toBe('D-6');
     expect(groupDigits('9012345678901234')).toBe('9012 3456 7890 1234');
+  });
+});
+
+describe('사진 글에서 유효기간 찾기', () => {
+  const today = '2026-12-05';
+  it('여러 표기를 읽는다', () => {
+    expect(findExpiryDate('유효기간 2027.03.31', today)).toBe('2027-03-31');
+    expect(findExpiryDate('2027년 3월 31일까지 사용 가능', today)).toBe('2027-03-31');
+    expect(findExpiryDate('사용기한: 2027 - 03 - 31', today)).toBe('2027-03-31');
+    expect(findExpiryDate('교환 기간 2026.12.01 ~ 2027.03.01', today)).toBe('2027-03-01');
+  });
+  it('주문일이 아니라 유효기간을 고른다', () => {
+    expect(findExpiryDate(['주문일 2026.12.01', '유효기간 2026.12.31', ''].join('\n'), today)).toBe('2026-12-31');
+    expect(findExpiryDate(['결제 2027.01.05', '2026.12.31 까지'].join('\n'), today)).toBe('2026-12-31');
+  });
+  it('날짜가 아니거나 말이 안 되는 날짜는 버린다', () => {
+    expect(findExpiryDate('바코드 2026 1234 5678', today)).toBeNull();
+    expect(findExpiryDate('2026.13.45', today)).toBeNull();
+    expect(findExpiryDate('2019.01.01', today)).toBeNull();
+    expect(findExpiryDate('', today)).toBeNull();
   });
 });

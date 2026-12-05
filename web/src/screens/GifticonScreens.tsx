@@ -9,6 +9,7 @@ import {
   barcodeExists, createGifticon, deleteGifticon, editGifticon, markGifticonUsed, unuseGifticon,
 } from '../lib/actions.ts';
 import { FORMAT_LABEL, detectBarcode, keepScreenOn, makeImages, renderBarcode } from '../lib/barcode.ts';
+import { readExpiryDate, stopOcr } from '../lib/ocr.ts';
 import type { BarcodeFormat } from '../lib/barcode.ts';
 import { queryClient, useData } from '../lib/data.ts';
 import { clearDraft, useDraft } from '../lib/draft.ts';
@@ -339,13 +340,14 @@ const EMPTY: GifticonDraft = { barcodeValue: '', barcodeFormat: null, name: '', 
 /** 고른 사진과 줄인 이미지는 저장소에 못 넣으므로 모듈 안에 둔다(폴드로 화면이 다시 그려져도 남는다). */
 /** 사진을 고른 순번. 늦게 끝난 앞 사진의 결과를 버리는 데 쓴다. */
 let pickTurn = 0;
-let picked: { fileName: string; image: Blob; thumb: Blob; width: number; height: number; preview: string; status: 'detecting' | 'found' | 'missing' } | null = null;
+let picked: { fileName: string; image: Blob; thumb: Blob; width: number; height: number; preview: string; status: 'detecting' | 'found' | 'missing'; expiry: 'reading' | 'found' | 'missing'; expiryDate?: string } | null = null;
 
 export function NewGifticonScreen() {
   const [draft, setDraft] = useDraft<GifticonDraft>('gifticon:new', EMPTY);
   const [photo, setPhoto] = useState(picked);
   const [busy, setBusy] = useState(false);
   const [brandFocus, setBrandFocus] = useState(false);
+  const [zoom, setZoom] = useState(false);
   const brands = useBrands();
   const gallery = useRef<HTMLInputElement>(null);
   const camera = useRef<HTMLInputElement>(null);
@@ -363,12 +365,18 @@ export function NewGifticonScreen() {
       const imgs = await makeImages(file);
       if (turn !== pickTurn) return;
       if (picked) URL.revokeObjectURL(picked.preview);
-      setPicked({ fileName: file.name, ...imgs, preview: URL.createObjectURL(imgs.thumb), status: 'detecting' });
+      // 미리보기는 줄인 본 사진으로 크게 보여준다(보면서 이름과 유효기간을 적을 수 있게).
+      setPicked({ fileName: file.name, ...imgs, preview: URL.createObjectURL(imgs.image), status: 'detecting', expiry: 'reading' });
       // 줄이기 전 원본으로 찾는다.
       const found = await detectBarcode(file).catch(() => null);
       if (turn !== pickTurn) return;
       if (found) set({ barcodeValue: found.value, barcodeFormat: found.format });
       setPicked(picked ? { ...picked, status: found ? 'found' : 'missing' } : null);
+      // 유효기간 읽기(글자 인식). 틀릴 수 있으므로 비어 있을 때만 채우고, 확인하라고 알린다.
+      const date = await readExpiryDate(imgs.image);
+      if (turn !== pickTurn) return;
+      if (date) setDraft((d) => (d.expiresOn ? d : { ...d, expiresOn: date }));
+      setPicked(picked ? { ...picked, expiry: date ? 'found' : 'missing', ...(date ? { expiryDate: date } : {}) } : null);
     } catch {
       toast('사진을 열지 못했어요. 다른 사진을 골라 주세요');
     }
@@ -376,6 +384,7 @@ export function NewGifticonScreen() {
 
   const leave = () => {
     pickTurn++;
+    stopOcr();
     if (picked) URL.revokeObjectURL(picked.preview);
     picked = null;
     clearDraft('gifticon:new');
@@ -414,17 +423,24 @@ export function NewGifticonScreen() {
   return (
     <div className="mx-auto flex min-h-full w-full max-w-[640px] flex-col">
       <EditBar title="기프티콘 등록" onCancel={leave} onSave={() => void save()} saveDisabled={!valid || busy} saveLabel={busy ? '저장 중' : '저장'} />
+      {zoom && photo && (
+        <button type="button" onClick={() => setZoom(false)} aria-label="크게 보기 닫기" className="fixed inset-0 z-50 flex items-center justify-center overflow-auto bg-black/90 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
+          <img src={photo.preview} alt="고른 기프티콘 사진" className="max-h-full w-full object-contain" />
+        </button>
+      )}
       <input ref={gallery} type="file" accept="image/*" hidden onChange={(e) => void onFile(e.target.files?.[0])} />
       <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => void onFile(e.target.files?.[0])} />
       <div className="flex flex-col gap-(--space-16) px-(--space-20) pb-(--space-24)">
         {photo ? (
-          <div className="flex items-center gap-(--space-16) rounded-md bg-surface-sunken p-(--space-12)">
-            <img src={photo.preview} alt="" className="size-[72px] rounded-sm bg-surface object-cover" />
-            <div className="flex min-w-0 flex-1 flex-col">
-              <span className="truncate text-[15px] font-medium">{photo.fileName}</span>
-              <span className="text-[12px] text-text-muted">{photo.width}×{photo.height}으로 줄임 · {Math.round(photo.image.size / 1024)}KB</span>
+          // 아래 칸을 채우는 동안에도 사진이 보이도록 위에 붙여 둔다. 누르면 화면 가득 보인다.
+          <div className="sticky top-[env(safe-area-inset-top)] z-20 -mx-(--space-20) flex flex-col gap-(--space-4) bg-bg px-(--space-20) pb-(--space-8)">
+            <button type="button" onClick={() => setZoom(true)} aria-label="사진 크게 보기" className="overflow-hidden rounded-md bg-surface-sunken">
+              <img src={photo.preview} alt="고른 기프티콘 사진" className="mx-auto max-h-[34vh] w-full object-contain" />
+            </button>
+            <div className="flex items-center justify-between">
+              <span className="text-[12px] text-text-muted">사진을 누르면 크게 보여요</span>
+              <button type="button" onClick={() => gallery.current?.click()} className="min-h-9 px-(--space-4) text-[14px] font-bold text-accent">다시 선택</button>
             </div>
-            <button type="button" onClick={() => gallery.current?.click()} className="min-h-11 px-(--space-4) text-[14px] font-bold text-accent">다시 선택</button>
           </div>
         ) : (
           <div className="grid grid-cols-2 gap-(--space-12)">
@@ -445,6 +461,15 @@ export function NewGifticonScreen() {
         {photo?.status === 'missing' && (
           <p className="rounded-md bg-warn-bg px-(--space-16) py-(--space-12) text-[14px] font-medium text-warn-text">바코드를 찾지 못했어요. 번호를 직접 입력해 주세요</p>
         )}
+        {photo?.expiry === 'reading' && photo.status !== 'detecting' && (
+          <p className="rounded-md bg-surface-sunken px-(--space-16) py-(--space-12) text-[14px] text-text-muted">유효기간을 읽는 중… 처음에는 조금 걸려요</p>
+        )}
+        {photo?.expiry === 'found' && photo.expiryDate === draft.expiresOn && (
+          <p className="flex items-center gap-(--space-8) rounded-md bg-accent-soft px-(--space-16) py-(--space-12) text-[14px] font-medium text-accent">
+            <Check size={18} strokeWidth={2.5} aria-hidden /> 유효기간을 채웠어요. 사진과 맞는지 꼭 확인해 주세요
+          </p>
+        )}
+        {photo?.expiry === 'missing' && <p className="px-(--space-4) text-[13px] text-text-muted">유효기간은 읽지 못했어요. 사진을 보고 직접 넣어 주세요</p>}
         <Field label="바코드 번호">
           <span className="relative flex items-center">
             <input

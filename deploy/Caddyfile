@@ -20,7 +20,8 @@
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "no-referrer"
 		# 이 블록은 -Server 때문에 응답 직전에 적용된다. ?를 붙여야 /invite 전용 CSP를 덮어쓰지 않는다.
-		?Content-Security-Policy "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		# wasm-unsafe-eval: 글자 인식(유효기간 읽기)이 WebAssembly를 쓴다. 일반 eval은 여전히 막힌다.
+		?Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 		-Server
 		-Via
 	}
@@ -62,9 +63,10 @@
 			# try_files가 먼저 경로를 /index.html로 바꾸므로 원래 경로를 넘긴다.
 			header_up X-Forwarded-Uri {http.request.orig_uri}
 		}
-		@hashed path /assets/*
+		# /ocr/<버전>/ 은 글자 인식 파일. 주소에 버전이 있어 내용이 바뀌지 않는다.
+		@hashed path /assets/* /ocr/*
 		header @hashed Cache-Control "public, max-age=31536000, immutable"
-		@shell not path /assets/*
+		@shell not path /assets/* /ocr/*
 		header @shell Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server

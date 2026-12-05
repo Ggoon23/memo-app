@@ -10,3 +10,4 @@ data/
 !.env.example
 *.map
 .DS_Store
+web/public/ocr/
