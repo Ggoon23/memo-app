@@ -60,14 +60,7 @@ export function useNewSheet(): boolean {
   return useSyncExternalStore(newSheet.subscribe, newSheet.get);
 }
 
-/** + 버튼(계획서 7.1절): 메모 탭의 할 일·장보기·메모면 바로 작성, 기프티콘 탭이면 등록, 나머지는 시트. */
-export function pressPlus(location: string) {
-  if (location === '/') {
-    const chip = memoChip.get();
-    if (chip === 'todo') return go('/new/todo');
-    if (chip === 'shopping') return go('/new/shopping');
-    if (chip === 'note') return go('/new/memo');
-  }
-  if (location.startsWith('/gifticons')) return go('/new/gifticon');
+/** + 버튼: 어느 화면에서든 무엇을 추가할지 고르는 시트를 연다. */
+export function pressPlus() {
   newSheet.set(true);
 }

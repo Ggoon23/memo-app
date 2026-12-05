@@ -65,6 +65,10 @@ describe('장보기 수량 인식', () => {
     expect(parseShoppingInput('우유 2')).toEqual({ title: '우유', quantity: 2 });
     expect(parseShoppingInput('  키친타월   3 ')).toEqual({ title: '키친타월', quantity: 3 });
     expect(parseShoppingInput('계란 30구 2')).toEqual({ title: '계란 30구', quantity: 2 });
+    expect(parseShoppingInput('우유2')).toEqual({ title: '우유', quantity: 2 });
+    expect(parseShoppingInput('키친타월 12')).toEqual({ title: '키친타월', quantity: 12 });
+    expect(parseShoppingInput('A4')).toEqual({ title: 'A4', quantity: 1 });
+    expect(parseShoppingInput('비타500')).toEqual({ title: '비타500', quantity: 1 });
   });
   it('낱말의 일부인 숫자는 이름', () => {
     expect(parseShoppingInput('계란 30구')).toEqual({ title: '계란 30구', quantity: 1 });

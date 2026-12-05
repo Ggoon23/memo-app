@@ -54,7 +54,7 @@ export function TabBar() {
       <div className="flex flex-1 items-center justify-center wide:order-first wide:flex-none wide:pb-(--space-16)">
         <button
           type="button"
-          onClick={() => pressPlus(location)}
+          onClick={pressPlus}
           aria-label="새 항목 작성"
           className="flex size-12 items-center justify-center rounded-full bg-accent text-on-accent wide:size-[52px] wide:rounded-md"
         >

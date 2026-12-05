@@ -130,6 +130,17 @@ export function App() {
     return onUpdateReady(() => setUpdateReady(true));
   }, []);
 
+  // 첫 화면이 뜬 뒤 한가할 때 나머지 화면 코드를 미리 받아 둔다(탭을 처음 누를 때 멈칫하지 않게). 바코드 인식 코드는 빼고.
+  useEffect(() => {
+    if (state !== 'ready') return;
+    const t = setTimeout(() => {
+      for (const load of [todo, shopping, gift, more, () => import('./screens/CalendarScreen.tsx'), () => import('./screens/NoteScreen.tsx')]) {
+        void load().catch(() => {});
+      }
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [state]);
+
   // 오프라인으로 시작했으면, 연결이 돌아오거나 앱을 다시 볼 때 다시 시작해 본다.
   useEffect(() => {
     if (state !== 'offline') return;
@@ -155,8 +166,10 @@ export function App() {
   }
 
   const { tab, detail } = resolve(location);
-  // 좁은 화면: 상세를 전체 화면으로 열고 탭바를 숨긴다. 넓은 화면: 목록(360px) + 상세(Figma G1). 캘린더는 넓게 쓴다.
-  const showTabBar = wide || !detail;
+  // 넓은 화면: 목록(360px) + 상세(Figma G1). 캘린더는 넓게 쓴다.
+  // 좁은 화면: 상세를 목록 위에 겹쳐 연다. 목록은 그대로 두어 돌아왔을 때 보던 자리가 유지된다. 아래 메뉴는 항상 보인다.
+  const twoPane = wide && tab !== 'calendar';
+  const covered = !wide && !!detail;
 
   return (
     <div className="flex h-full flex-col wide:flex-row-reverse">
@@ -172,29 +185,31 @@ export function App() {
           </button>
         )}
         <LoadGuard key={tab}>
-        <Suspense fallback={null}>
-          {wide && tab !== 'calendar' ? (
-            <div className="flex min-h-0 flex-1">
-              <main className="w-[360px] shrink-0 overflow-y-auto border-r border-border">
+          <div className="relative flex min-h-0 flex-1">
+            <main
+              key={tab}
+              inert={covered}
+              className={`scroller ${wide ? (twoPane ? 'w-[360px] shrink-0 border-r border-border' : 'min-w-0 flex-1') : `absolute inset-0 ${covered ? 'invisible' : ''}`}`}
+            >
+              <Suspense fallback={null}>
                 <TabList tab={tab} />
-              </main>
-              <section className="min-w-0 flex-1 overflow-y-auto bg-bg" aria-label="상세">
+              </Suspense>
+            </main>
+            {(twoPane || detail) && (
+              <section key={location} className={`scroller bg-bg ${wide ? 'min-w-0 flex-1' : 'absolute inset-0'}`} aria-label="상세">
                 {detail ? (
-                  <div key={location} className="h-full">{detail}</div>
+                  <div className="screen-in grid min-h-full">
+                    <Suspense fallback={null}>{detail}</Suspense>
+                  </div>
                 ) : (
                   <div className="flex h-full items-center justify-center p-(--space-24) text-[14px] text-text-muted">왼쪽에서 항목을 고르면 여기에 열려요</div>
                 )}
               </section>
-            </div>
-          ) : (
-            <main className="min-h-0 flex-1 overflow-y-auto">
-              {detail && !wide ? <div key={location} className="grid min-h-full">{detail}</div> : <TabList tab={tab} />}
-            </main>
-          )}
-        </Suspense>
+            )}
+          </div>
         </LoadGuard>
       </div>
-      {showTabBar && <TabBar />}
+      <TabBar />
       <NewSheet />
       <Toaster />
     </div>

@@ -137,7 +137,7 @@ export function NewShoppingScreen() {
               })}
             </ul>
           )}
-          <p className="text-[12px] text-text-muted">수량은 "우유 2"처럼 뒤에 숫자를 붙이면 자동으로 들어가요</p>
+          <p className="text-[12px] text-text-muted">수량은 "우유 2"나 "우유2"처럼 뒤에 숫자를 붙이면 자동으로 들어가요</p>
         </div>
       </div>
     </div>

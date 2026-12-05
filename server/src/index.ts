@@ -8,8 +8,10 @@ import { env } from './env.ts';
 import { Hub } from './hub.ts';
 import { startJobs } from './jobs.ts';
 import { Pusher } from './push.ts';
+import { ensurePresetBrands } from './seed.ts';
 
 const db = openDb(path.join(env.dataDir, 'app.db'));
+ensurePresetBrands(db);
 const now = Date.now;
 const hub = new Hub();
 const log = new ActivityLog(db, hub, now);

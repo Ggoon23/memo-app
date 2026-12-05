@@ -29,10 +29,18 @@ export function seed(db: Db, seedUsers: [SeedUser, SeedUser]): SeededUser[] {
     db.insert(settings).values({ userId: id }).run();
     created.push({ ...u, id, code });
   }
+  ensurePresetBrands(db);
+  return created;
+}
+
+/**
+ * 기본 브랜드 목록에 새로 생긴 이름을 넣는다. 서버가 시작할 때마다 부른다.
+ * 이미 있는 이름(숨긴 것, 직접 추가한 것 포함)은 건드리지 않는다.
+ */
+export function ensurePresetBrands(db: Db): void {
   for (const name of PRESET_BRANDS) {
     db.insert(brands).values({ id: randomUUID(), name, isPreset: true }).onConflictDoNothing().run();
   }
-  return created;
 }
 
 /** 새 코드를 만들고 기존 코드와 그 사용자의 세션을 모두 무효로 한다. */

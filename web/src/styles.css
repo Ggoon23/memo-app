@@ -49,6 +49,34 @@ body,
   height: 100%;
 }
 
+/* 아이폰에서 화면 전체가 고무줄처럼 끌려 위아래 메뉴가 같이 움직이지 않게, 문서는 고정하고 안쪽 칸만 스크롤한다. */
+html {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.scroller {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 상세 화면이 열릴 때 살짝 떠오르게 한다. */
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.screen-in {
+  animation: screen-in 140ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .screen-in {
+    animation: none;
+  }
+}
+
 body {
   margin: 0;
   background: var(--color-bg);
@@ -57,7 +85,11 @@ body {
   font-size: 16px;
   line-height: 1.4;
   -webkit-tap-highlight-color: transparent;
-  overscroll-behavior-y: none;
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: manipulation;
 }
 
 button {
