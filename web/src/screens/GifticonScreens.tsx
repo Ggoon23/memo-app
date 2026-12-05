@@ -1,19 +1,19 @@
 // 기프티콘: 목록(E1), 등록(E2~E4), 크게 보기와 사용 완료(E5, E6). 계획서 8.4절.
 import { diffDays, gifticonDday, gifticonSections, groupDigits, isDateString, kstDate, searchBrands, todayKST } from '@memo/shared';
-import type { SyncGifticon } from '@memo/shared';
+import type { GifticonComment, SyncGifticon } from '@memo/shared';
 import { Calendar, Check, ImagePlus, Camera, ScanBarcode, Search, Sun, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { GifticonCard } from '../components/cards.tsx';
 import { ActionSheet, BackBar, BottomSheet, Chip, EditBar, EmptyState, IconButton, PageHeader, SectionLabel } from '../components/ui.tsx';
 import {
-  barcodeExists, createGifticon, deleteGifticon, editGifticon, markGifticonUsed, unuseGifticon,
+  addGifticonComment, barcodeExists, createGifticon, deleteGifticon, deleteGifticonComment, editGifticon, markGifticonUsed, unuseGifticon,
 } from '../lib/actions.ts';
 import { FORMAT_LABEL, detectBarcode, keepScreenOn, makeImages, renderBarcode } from '../lib/barcode.ts';
 import { readExpiryDate, stopOcr } from '../lib/ocr.ts';
 import type { BarcodeFormat } from '../lib/barcode.ts';
-import { queryClient, useData } from '../lib/data.ts';
+import { newId, queryClient, useData } from '../lib/data.ts';
 import { clearDraft, useDraft } from '../lib/draft.ts';
-import { monthDay, untilLabel, useNow } from '../lib/format.ts';
+import { ago, monthDay, untilLabel, useNow } from '../lib/format.ts';
 import { go, goBack } from '../lib/nav.ts';
 import { USED_GIFTICONS_KEY, useBrands, useUsedGifticons } from '../lib/queries.ts';
 import { toast } from '../lib/toast.ts';
@@ -133,6 +133,57 @@ function findUsed(id: string): SyncGifticon | undefined {
   return undefined;
 }
 
+/** 댓글: 금액권 잔액처럼 쓰면서 바뀌는 내용을 적어 둔다. 두 사람 모두 쓰고 지울 수 있다. */
+function Comments({ list, onAdd, onDelete }: { list: GifticonComment[]; onAdd: (text: string) => void; onDelete: (c: GifticonComment) => void }) {
+  const people = usePeople();
+  const now = useNow();
+  const [text, setText] = useState('');
+  const submit = () => {
+    const t = text.trim();
+    if (!t) return;
+    onAdd(t);
+    setText('');
+  };
+  return (
+    <section aria-label="댓글" className="flex w-full flex-col gap-(--space-8)">
+      <SectionLabel>댓글{list.length > 0 ? ` ${list.length}` : ''}</SectionLabel>
+      {list.map((c) => (
+        <div key={c.id} className="flex items-start gap-(--space-8) rounded-md bg-surface-sunken py-(--space-8) pr-(--space-4) pl-(--space-12)">
+          <div className="flex min-w-0 flex-1 flex-col leading-[1.45]">
+            <span className="text-[12px] text-text-muted">
+              <b style={{ color: people.color(c.by) }}>{people.name(c.by)}</b> · {ago(c.at, now)}
+            </span>
+            <span className="text-[15px] break-words whitespace-pre-wrap">{c.text}</span>
+          </div>
+          <button type="button" aria-label="댓글 삭제" onClick={() => onDelete(c)} className="flex size-9 shrink-0 items-center justify-center text-text-muted">
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+      ))}
+      <form
+        className="flex gap-(--space-8)"
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          maxLength={300}
+          enterKeyHint="send"
+          placeholder="예: 5,000원 쓰고 15,000원 남음"
+          aria-label="댓글 쓰기"
+          className="h-12 min-w-0 flex-1 rounded-md border border-border bg-surface-sunken px-(--space-12) text-[16px] outline-none focus:border-accent"
+        />
+        <button type="submit" disabled={!text.trim()} className="h-12 shrink-0 rounded-md bg-accent px-(--space-16) text-[15px] font-bold text-on-accent disabled:opacity-40">
+          등록
+        </button>
+      </form>
+    </section>
+  );
+}
+
 export function GifticonViewScreen({ id }: { id: string }) {
   const data = useData();
   const people = usePeople();
@@ -232,6 +283,28 @@ export function GifticonViewScreen({ id }: { id: string }) {
             <Sun size={14} aria-hidden /> 인식이 안 되면 화면 밝기를 올려주세요
           </p>
         )}
+        <Comments
+          list={g.comments ?? []}
+          onAdd={(text) => {
+            const c: GifticonComment = { id: newId(), by: people.me?.id ?? '', at: Date.now(), text };
+            const before = g.comments ?? [];
+            // 사용함 목록의 기프티콘은 기기 목록에 없어서 화면의 사본을 직접 고친다.
+            if (!local) setSnapshot({ ...g, comments: [...before, c] });
+            void addGifticonComment(g.id, c).then((ok) => {
+              if (local) return;
+              if (!ok) setSnapshot((s) => (s ? { ...s, comments: (s.comments ?? []).filter((x) => x.id !== c.id) } : s));
+              else void queryClient.invalidateQueries({ queryKey: USED_GIFTICONS_KEY });
+            });
+          }}
+          onDelete={(c) => {
+            if (!local) setSnapshot({ ...g, comments: (g.comments ?? []).filter((x) => x.id !== c.id) });
+            void deleteGifticonComment(g.id, c.id).then((ok) => {
+              if (local) return;
+              if (!ok) setSnapshot((s) => (s ? { ...s, comments: [...(s.comments ?? []), c].sort((a, b) => a.at - b.at) } : s));
+              else void queryClient.invalidateQueries({ queryKey: USED_GIFTICONS_KEY });
+            });
+          }}
+        />
         <div className="flex-1" />
         {usedNow ? (
           <button

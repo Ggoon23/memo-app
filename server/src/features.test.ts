@@ -253,6 +253,23 @@ describe('기프티콘', () => {
     expect(brands.find((b) => b.name === '스타벅스')!.lastUsedAt).not.toBeNull();
   });
 
+  it('댓글은 두 사람 모두 쓰고 지울 수 있고, 같은 요청이 다시 와도 한 번만 들어간다', async () => {
+    const id = uid('g');
+    expect((await upload(A, { id, name: '3만원권', brand: '기타', expiresOn: '2027-01-10' })).status).toBe(201);
+    const c1 = uid('c');
+    const c2 = uid('c');
+    expect((await s.req('POST', `/api/gifticons/${id}/comments`, A, { id: c1, text: '5,000원 씀' })).status).toBe(200);
+    expect((await s.req('POST', `/api/gifticons/${id}/comments`, A, { id: c1, text: '5,000원 씀' })).status).toBe(200);
+    expect((await s.req('POST', `/api/gifticons/${id}/comments`, B, { id: c2, text: '25,000원 남음' })).status).toBe(200);
+    expect((await s.req('POST', `/api/gifticons/${id}/comments`, B, { id: uid('c'), text: '  ' })).status).toBe(400);
+    expect((await s.req('POST', `/api/gifticons/${uid('g')}/comments`, B, { id: uid('c'), text: 'x' })).status).toBe(404);
+    const get = async () => (await s.json<SyncResponse>(s.req('GET', '/api/sync', A))).gifticons.find((x) => x.id === id)!;
+    expect((await get()).comments!.map((c) => c.text)).toEqual(['5,000원 씀', '25,000원 남음']);
+    // 상대가 쓴 댓글도 지울 수 있다.
+    expect((await s.req('DELETE', `/api/gifticons/${id}/comments/${c1}`, B)).status).toBe(200);
+    expect((await get()).comments!.map((c) => c.id)).toEqual([c2]);
+  });
+
   it('푸시 구독은 브라우저 회사의 푸시 서버 주소만 받는다', async () => {
     const keys = { p256dh: 'k', auth: 'a' };
     for (const endpoint of ['https://evil.example/x', 'http://fcm.googleapis.com/x', 'https://fcm.googleapis.com.evil.example/x', 'https://127.0.0.1/x', 'https://fcm.googleapis.com:8443/x']) {

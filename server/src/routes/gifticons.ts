@@ -9,7 +9,7 @@ import type { BrandInfo, MutationResult, Page, SyncGifticon } from '@memo/shared
 import { brands, gifticons, notificationLog } from '../db/schema.ts';
 import { PAGE_SIZE, badInput, beforeParam, connIdOf, dateString, idString, readJson } from '../ctx.ts';
 import type { App, Deps } from '../ctx.ts';
-import { toSyncGifticon } from '../sync.ts';
+import { parseComments, toSyncGifticon } from '../sync.ts';
 
 /** 본 이미지는 브라우저가 500KB 안팎으로 줄여 올린다. 여유를 두고 1MB까지 받는다. */
 const IMAGE_MAX = 1024 * 1024;
@@ -40,6 +40,10 @@ const patchSchema = z.strictObject({
   /** 사용 완료 직후 "되돌리기"면 true. 사용 처리와 그 활동 기록을 함께 취소한다. */
   undo: z.boolean().optional(),
 });
+
+const commentSchema = z.strictObject({ id: idString, text: z.string().trim().min(1).max(300) });
+/** 한 기프티콘의 댓글 수 한도. 넘으면 가장 오래된 것부터 지운다. */
+const COMMENT_MAX = 100;
 
 /** 실제 내용이 JPEG인지(시작 FF D8 FF, 끝 FF D9). 확장자나 Content-Type은 믿지 않는다. */
 export function isJpeg(buf: Uint8Array): boolean {
@@ -184,6 +188,52 @@ export function registerGifticonRoutes(app: App, deps: Deps) {
     }
     const edited = ['name', 'brand', 'expiresOn', 'memo', 'barcodeValue'].some((k) => k in patch);
     if (edited) log.record({ ...base, action: 'update' }, connId);
+    return c.json({ id, updatedAt: t } satisfies MutationResult);
+  });
+
+  // 댓글(금액권 잔액 메모 등). 두 사람 모두 쓰고 지울 수 있다.
+  app.post('/api/gifticons/:id/comments', async (c) => {
+    const input = await readJson(c, commentSchema);
+    if (!input) return badInput(c);
+    const id = c.req.param('id');
+    const userId = c.get('userId');
+    const t = now();
+    // 읽고 고쳐 쓰는 사이에 다른 댓글이 끼어들지 않게 한 번에 처리한다.
+    const done = db.transaction(() => {
+      const row = live(id);
+      if (!row) return null;
+      const list = parseComments(row.comments);
+      // 같은 요청이 다시 온 것이면(재시도) 그대로 둔다.
+      if (!list.some((x) => x.id === input.id)) {
+        list.push({ id: input.id, by: userId, at: t, text: input.text });
+        db.update(gifticons).set({ comments: JSON.stringify(list.slice(-COMMENT_MAX)), updatedAt: t, updatedBy: userId }).where(eq(gifticons.id, id)).run();
+      }
+      return row;
+    });
+    if (!done) return c.body(null, 404);
+    const connId = connIdOf(c);
+    hub.broadcast(['gifticons'], connId);
+    log.record({ actorId: userId, action: 'update', entityType: 'gifticon', entityId: id, parentId: null, title: gifticonTitle(done) }, connId);
+    return c.json({ id, updatedAt: t } satisfies MutationResult);
+  });
+
+  app.delete('/api/gifticons/:id/comments/:commentId', (c) => {
+    const id = c.req.param('id');
+    const commentId = c.req.param('commentId');
+    const userId = c.get('userId');
+    const t = now();
+    const found = db.transaction(() => {
+      const row = live(id);
+      if (!row) return false;
+      const list = parseComments(row.comments);
+      const next = list.filter((x) => x.id !== commentId);
+      if (next.length !== list.length) {
+        db.update(gifticons).set({ comments: next.length ? JSON.stringify(next) : null, updatedAt: t, updatedBy: userId }).where(eq(gifticons.id, id)).run();
+      }
+      return true;
+    });
+    if (!found) return c.body(null, 404);
+    hub.broadcast(['gifticons'], connIdOf(c));
     return c.json({ id, updatedAt: t } satisfies MutationResult);
   });
 

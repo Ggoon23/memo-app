@@ -1,0 +1,1 @@
+ALTER TABLE `gifticons` ADD `comments` text;

@@ -1,7 +1,7 @@
 // 계획서 6.3절: 목록 동기화.
 import { and, count, eq, gte, inArray, isNotNull, isNull, lt, or } from 'drizzle-orm';
 import { NOTE_PREVIEW_LENGTH, archiveCutoffMs } from '@memo/shared';
-import type { SyncGifticon, SyncItem, SyncResponse, SyncShoppingList } from '@memo/shared';
+import type { GifticonComment, SyncGifticon, SyncItem, SyncResponse, SyncShoppingList } from '@memo/shared';
 import type { Db } from './db/index.ts';
 import { candidates, gifticons, items, shoppingLists } from './db/schema.ts';
 
@@ -64,8 +64,19 @@ export function toSyncList(r: ListRow): SyncShoppingList {
   };
 }
 
+export function parseComments(json: string | null): GifticonComment[] {
+  if (!json) return [];
+  try {
+    const v: unknown = JSON.parse(json);
+    return Array.isArray(v) ? (v as GifticonComment[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 export function toSyncGifticon(r: GifticonRow): SyncGifticon {
   return {
+    comments: parseComments(r.comments),
     id: r.id, name: r.name, brand: r.brand, thumbName: r.thumbName, imageName: r.imageName,
     barcodeValue: r.barcodeValue, barcodeFormat: r.barcodeFormat, expiresOn: r.expiresOn, memo: r.memo,
     usedAt: r.usedAt, usedBy: r.usedBy, createdBy: r.createdBy, createdAt: r.createdAt, updatedAt: r.updatedAt,

@@ -50,6 +50,15 @@ export interface SyncShoppingList {
   updatedAt: number;
 }
 
+/** 기프티콘 댓글(금액권 잔액 같은 것을 적어 둔다). */
+export interface GifticonComment {
+  id: string;
+  /** 쓴 사람 id */
+  by: string;
+  at: number;
+  text: string;
+}
+
 export interface SyncGifticon {
   id: string;
   name: string;
@@ -60,6 +69,8 @@ export interface SyncGifticon {
   barcodeFormat: string | null;
   expiresOn: string;
   memo: string | null;
+  /** 오래된 것부터. 예전에 저장해 둔 기기 캐시에는 없을 수 있다. */
+  comments?: GifticonComment[];
   usedAt: number | null;
   usedBy: string | null;
   createdBy: string;

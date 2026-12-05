@@ -90,6 +90,8 @@ export const gifticons = sqliteTable('gifticons', {
   barcodeFormat: text('barcode_format'),
   expiresOn: text('expires_on').notNull(),
   memo: text('memo'),
+  /** 댓글 목록(JSON 배열: id, by, at, text). 없으면 null */
+  comments: text('comments'),
   usedAt: integer('used_at'),
   usedBy: text('used_by').references(() => users.id),
   createdBy: text('created_by').notNull().references(() => users.id),

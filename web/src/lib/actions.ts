@@ -1,7 +1,7 @@
 // 변경 요청. 모두 화면(캐시)에 먼저 반영하고 서버에 보낸다(계획서 8장 첫머리, 5.2절 7·8번).
 // 목록을 다시 조회하지 않는다. 상세처럼 따로 받은 데이터는 그 캐시만 고친다.
 import { formatLongDate, parseShoppingInput } from '@memo/shared';
-import type { CandidateInfo, CandidateKind, ItemDetail, MutationResult, SyncItem, SyncShoppingList, TrashType } from '@memo/shared';
+import type { CandidateInfo, CandidateKind, GifticonComment, ItemDetail, MutationResult, SyncItem, SyncShoppingList, TrashType } from '@memo/shared';
 import { api } from './api.ts';
 import { blankItem, dropRows, getData, myId, newId, optimistic, putRows, queryClient, setCounts, syncNow } from './data.ts';
 import { toast } from './toast.ts';
@@ -305,6 +305,21 @@ export function editGifticon(id: string, fields: Partial<{ name: string; brand: 
   const g = getData().gifticons[id];
   if (!g) return patch(`/api/gifticons/${id}`, fields).then(() => true, () => (toast('저장하지 못했어요'), false));
   return optimistic('gifticons', [id], () => putRows('gifticons', [{ ...g, ...fields, updatedAt: Date.now() }]), () => patch(`/api/gifticons/${id}`, fields));
+}
+
+/** 댓글 쓰기. 사용함 목록의 기프티콘은 기기 목록에 없으므로 서버에만 보낸다(화면이 직접 고쳐 그린다). */
+export function addGifticonComment(id: string, comment: GifticonComment): Promise<boolean> {
+  const g = getData().gifticons[id];
+  const send = () => post<MutationResult>(`/api/gifticons/${id}/comments`, { id: comment.id, text: comment.text });
+  if (!g) return send().then(() => true, () => (toast('저장하지 못했어요'), false));
+  return optimistic('gifticons', [id], () => putRows('gifticons', [{ ...g, comments: [...(g.comments ?? []), comment], updatedAt: Date.now() }]), send);
+}
+
+export function deleteGifticonComment(id: string, commentId: string): Promise<boolean> {
+  const g = getData().gifticons[id];
+  const send = () => del<MutationResult>(`/api/gifticons/${id}/comments/${commentId}`);
+  if (!g) return send().then(() => true, () => (toast('저장하지 못했어요'), false));
+  return optimistic('gifticons', [id], () => putRows('gifticons', [{ ...g, comments: (g.comments ?? []).filter((x) => x.id !== commentId), updatedAt: Date.now() }]), send);
 }
 
 export function deleteGifticon(id: string): Promise<boolean> {
