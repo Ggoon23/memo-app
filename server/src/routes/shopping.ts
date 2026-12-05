@@ -86,9 +86,14 @@ export function registerShoppingRoutes(app: App, deps: Deps) {
     if (input.shopDate !== undefined) patch.shopDate = input.shopDate;
     const finishChanged = input.finished !== undefined && input.finished !== (row.finishedAt != null);
     if (finishChanged) patch.finishedAt = input.finished ? t : null;
-    db.update(shoppingLists).set(patch).where(eq(shoppingLists.id, id)).run();
+    const reopened = finishChanged && !input.finished;
+    db.transaction(() => {
+      db.update(shoppingLists).set(patch).where(eq(shoppingLists.id, id)).run();
+      // 끝낸 지 7일이 지난 묶음의 살 것은 기기에 없다. 다시 열면 살 것도 다시 내려가게 시각을 올린다.
+      if (reopened) db.update(items).set({ updatedAt: t }).where(and(eq(items.listId, id), isNull(items.deletedAt))).run();
+    });
     const connId = connIdOf(c);
-    hub.broadcast(['lists'], connId);
+    hub.broadcast(reopened ? ['lists', 'items'] : ['lists'], connId);
     const title = patch.title ?? row.title;
     if (finishChanged) {
       log.record({ actorId: userId, action: input.finished ? 'finish' : 'reopen', entityType: 'shopping_list', entityId: id, parentId: null, title }, connId);

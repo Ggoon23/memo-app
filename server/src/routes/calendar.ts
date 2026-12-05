@@ -52,6 +52,12 @@ export function registerCalendarRoutes(app: App, deps: Deps) {
     const input = await readJson(c, sourceSchema);
     if (!input) return badInput(c, 'google_ical_only');
     const userId = c.get('userId');
+    const prev = db.select({ icalUrl: calendarSources.icalUrl }).from(calendarSources).where(eq(calendarSources.userId, userId)).get();
+    // 주소가 바뀌면 옛 캘린더의 일정은 바로 지운다(새 주소를 못 읽어도 옛 일정이 남지 않게).
+    if (prev && prev.icalUrl !== input.icalUrl) {
+      const removed = db.delete(calendarEvents).where(eq(calendarEvents.sourceUserId, userId)).run().changes;
+      if (removed > 0) hub.broadcast(['calendar']);
+    }
     db.insert(calendarSources).values({ userId, icalUrl: input.icalUrl, lastSyncedAt: null, lastError: null })
       .onConflictDoUpdate({ target: calendarSources.userId, set: { icalUrl: input.icalUrl, lastSyncedAt: null, lastError: null } })
       .run();

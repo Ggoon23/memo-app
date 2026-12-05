@@ -8,7 +8,7 @@ import {
   ActionSheet, AuthorDot, BackBar, BottomSheet, Chip, DatePick, EditBar, EmptyState, QuickAdd, RowGroup, SectionLabel,
 } from '../components/ui.tsx';
 import { addShoppingItem, createList, deleteItem, deleteList, editItem, editList, moveAndFinish, setDone } from '../lib/actions.ts';
-import { useData, myId } from '../lib/data.ts';
+import { putRows, useData, myId } from '../lib/data.ts';
 import { clearDraft, useDraft } from '../lib/draft.ts';
 import { go, goBack } from '../lib/nav.ts';
 import { usePastLists } from '../lib/queries.ts';
@@ -156,6 +156,12 @@ export function ShoppingDetailScreen({ id }: { id: string }) {
   const items = (localList ? Object.values(data.items) : pastPage?.items ?? [])
     .filter((i) => i.type === 'shopping' && i.listId === id)
     .sort((a, b) => a.createdAt - b.createdAt);
+  // 지난 장보기를 다시 열면 살 것도 함께 목록 캐시에 넣는다(묶음만 넣으면 살 것이 빈 것처럼 보인다).
+  const reopen = () => {
+    if (!list) return;
+    if (!localList && pastPage) putRows('items', pastPage.items.filter((i) => i.listId === id));
+    void editList(list, { finished: false });
+  };
   const [menu, setMenu] = useState(false);
   const [editTitle, setEditTitle] = useState<string | null>(null);
   const [dateSheet, setDateSheet] = useState(false);
@@ -254,7 +260,7 @@ export function ShoppingDetailScreen({ id }: { id: string }) {
             장보기 끝
           </button>
         ) : (
-          <button type="button" onClick={() => void editList(list, { finished: false })} className="mt-(--space-16) min-h-[52px] rounded-md bg-surface-sunken text-[16px] font-bold">
+          <button type="button" onClick={reopen} className="mt-(--space-16) min-h-[52px] rounded-md bg-surface-sunken text-[16px] font-bold">
             다시 열기
           </button>
         )}
@@ -265,7 +271,7 @@ export function ShoppingDetailScreen({ id }: { id: string }) {
         onClose={() => setMenu(false)}
         actions={[
           ...(!finished ? [{ label: '제목 고치기', run: () => setEditTitle(list.title) }, { label: '장보는 날 바꾸기', run: () => setDateSheet(true) }] : []),
-          ...(finished ? [{ label: '다시 열기', run: () => void editList(list, { finished: false }) }] : []),
+          ...(finished ? [{ label: '다시 열기', run: reopen }] : []),
           {
             label: '삭제', danger: true, run: () => {
               if (!confirm('이 장보기와 살 것을 모두 삭제할까요? 30일 동안 휴지통에 있어요.')) return;

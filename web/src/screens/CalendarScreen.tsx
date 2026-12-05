@@ -66,7 +66,7 @@ export default function CalendarScreen() {
   const [selected, setSelected] = useState(today);
   const cur = useCalendarMonth(month);
   const next = useCalendarMonth(shiftMonth(month, 1));
-  const touch = useRef<number | null>(null);
+  const touch = useRef<{ x: number; y: number } | null>(null);
 
   const entries = useMemo(() => {
     const list: Entry[] = googleEntries([...(cur.data ?? []), ...(next.data ?? [])], people.name);
@@ -116,13 +116,15 @@ export default function CalendarScreen() {
   return (
     <div
       className="mx-auto flex min-h-full w-full max-w-[640px] flex-col"
-      onTouchStart={(e) => (touch.current = e.touches[0]!.clientX)}
+      onTouchStart={(e) => (touch.current = { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY })}
       onTouchEnd={(e) => {
         const s = touch.current;
         touch.current = null;
         if (s == null) return;
-        const dx = e.changedTouches[0]!.clientX - s;
-        if (Math.abs(dx) > 70) move(dx < 0 ? 1 : -1);
+        const dx = e.changedTouches[0]!.clientX - s.x;
+        const dy = e.changedTouches[0]!.clientY - s.y;
+        // 위아래로 넘기다 비스듬히 움직인 것은 달 넘기기로 보지 않는다.
+        if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) move(dx < 0 ? 1 : -1);
       }}
     >
       <header className="flex items-center gap-(--space-16) px-(--space-20) pt-[calc(var(--space-20)+env(safe-area-inset-top))] pb-(--space-8)">

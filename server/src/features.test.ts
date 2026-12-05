@@ -253,10 +253,18 @@ describe('기프티콘', () => {
     expect(brands.find((b) => b.name === '스타벅스')!.lastUsedAt).not.toBeNull();
   });
 
+  it('푸시 구독은 브라우저 회사의 푸시 서버 주소만 받는다', async () => {
+    const keys = { p256dh: 'k', auth: 'a' };
+    for (const endpoint of ['https://evil.example/x', 'http://fcm.googleapis.com/x', 'https://fcm.googleapis.com.evil.example/x', 'https://127.0.0.1/x', 'https://fcm.googleapis.com:8443/x']) {
+      expect((await s.req('POST', '/api/push/subscribe', B, { endpoint, keys })).status).toBe(400);
+    }
+    expect((await s.req('POST', '/api/push/subscribe', B, { endpoint: 'https://web.push.apple.com/abc', keys })).status).toBe(200);
+  });
+
   it('사용 완료를 되돌리면 활동 기록도 사라지고 푸시도 가지 않는다', async () => {
     const id = uid('g');
     await upload(A, { id, name: '케이크', brand: '투썸플레이스', expiresOn: '2026-12-31' });
-    await s.req('POST', '/api/push/subscribe', B, { endpoint: 'https://push.example/b', keys: { p256dh: 'k', auth: 'a' } });
+    await s.req('POST', '/api/push/subscribe', B, { endpoint: 'https://fcm.googleapis.com/fcm/send/b', keys: { p256dh: 'k', auth: 'a' } });
     await s.json(s.req('PATCH', `/api/gifticons/${id}`, A, { used: true }));
     await s.json(s.req('PATCH', `/api/gifticons/${id}`, A, { used: false, undo: true }));
     const act = await s.json<{ rows: ActivityRow[] }>(s.req('GET', '/api/activity', B));
@@ -270,11 +278,11 @@ describe('기프티콘', () => {
 
   it('만료 알림은 한국 시간 10시대에 한 번만 보낸다', async () => {
     await upload(A, { id: uid('g'), name: '라떼', brand: '스타벅스', expiresOn: '2026-12-07' }); // D-3
-    await s.req('POST', '/api/push/subscribe', B, { endpoint: 'https://push.example/b', keys: { p256dh: 'k', auth: 'a' } });
+    await s.req('POST', '/api/push/subscribe', B, { endpoint: 'https://fcm.googleapis.com/fcm/send/b', keys: { p256dh: 'k', auth: 'a' } });
     const deps = { db: s.db, hub: s.hub, log: s.log, pusher: s.pusher, uploadsDir: s.uploadsDir, now: s.now };
     expect(await runGifticonExpiry(deps)).toBe(0); // 지금은 12시
     s.tick(-115 * 60 * 1000); // 같은 날 10:05(한국)
-    expect(await runGifticonExpiry(deps)).toBe(2); // 두 사람에게 하나씩
+    expect(await runGifticonExpiry(deps)).toBe(1); // 구독한 기기가 있는 B에게만. A는 보낼 기기가 없어 기록하지 않는다
     expect(await runGifticonExpiry(deps)).toBe(0);
     expect(s.sent.map((x) => x.payload.body)).toEqual(['스타벅스 라떼 · D-3']);
   });
@@ -353,6 +361,19 @@ describe('캘린더', () => {
       ['운동', '2026-12-28', '19:00', '2026-12-28', '20:00', false],
       ['새해', '2027-01-01', '00:30', '2027-01-01', '01:30', false],
     ]);
+  });
+
+  it('몇 년 전에 시작한 매일 반복 일정도 빠지지 않고, 자정에 끝나는 일정은 다음 날로 넘어가지 않는다', () => {
+    const cal = (body: string[]) => ['BEGIN:VCALENDAR', 'VERSION:2.0', ...body, 'END:VCALENDAR'].join('\r\n');
+    const daily = parseIcs(cal([
+      'BEGIN:VEVENT', 'UID:old-daily', 'SUMMARY:약 먹기', 'DTSTART:20200101T000000Z', 'DTEND:20200101T001000Z', 'RRULE:FREQ=DAILY', 'END:VEVENT',
+    ]), '2026-12-01', '2026-12-31');
+    expect(daily.length).toBe(31);
+    expect(daily[0]).toMatchObject({ startDate: '2026-12-01', startTime: '09:00' });
+    const late = parseIcs(cal([
+      'BEGIN:VEVENT', 'UID:late', 'SUMMARY:야식', 'DTSTART:20261210T130000Z', 'DTEND:20261210T150000Z', 'END:VEVENT',
+    ]), '2026-12-01', '2026-12-31');
+    expect(late.map((e) => [e.startDate, e.startTime, e.endDate, e.endTime])).toEqual([['2026-12-10', '22:00', '2026-12-10', '23:59']]);
   });
 
   it('구글 주소만 받고, 주소는 응답에 넣지 않으며, 바뀐 때만 신호를 보낸다', async () => {

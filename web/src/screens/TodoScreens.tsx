@@ -372,7 +372,8 @@ function filled(rows: CandRow[], kind: CandidateKind): CandRow[] {
 
 export function TodoEditScreen({ id }: { id?: string }) {
   const key = id ? `todo:edit:${id}` : 'todo:new';
-  const [draft, setDraft] = useDraft<TodoDraft>(key, id ? { ...EMPTY_DRAFT, loaded: false } : EMPTY_DRAFT);
+  // 수정 화면에 새로 들어오면 예전에 열다 만 값은 버린다(낡은 값으로 저장하면 그 사이 추가된 후보가 지워진다).
+  const [draft, setDraft] = useDraft<TodoDraft>(key, id ? { ...EMPTY_DRAFT, loaded: false } : EMPTY_DRAFT, id ? () => true : undefined);
   const data = useData();
   const item = id ? data.items[id] : undefined;
   const detail = useItemDetail(id ?? null);
@@ -380,7 +381,7 @@ export function TodoEditScreen({ id }: { id?: string }) {
 
   // 수정: 상세를 받으면 한 번만 채운다(작성 중이던 값이 있으면 그대로 둔다).
   useEffect(() => {
-    if (!id || draft.loaded || !detail.data) return;
+    if (!id || draft.loaded || !detail.data || detail.isFetching) return;
     const d = detail.data;
     const kind = d.candidates[0]?.kind ?? 'text';
     setDraft({
@@ -393,7 +394,7 @@ export function TodoEditScreen({ id }: { id?: string }) {
         ? { kind, rows: d.candidates.map((c) => ({ id: c.id, label: c.label, dateValue: c.dateValue, linkUrl: c.linkUrl ?? '', note: c.note ?? '', extra: !!(c.linkUrl || c.note) })) }
         : null,
     });
-  }, [id, draft.loaded, detail.data, setDraft]);
+  }, [id, draft.loaded, detail.data, detail.isFetching, setDraft]);
 
   const set = (patch: Partial<TodoDraft>) => setDraft((d) => ({ ...d, ...patch }));
   const setRow = (rid: string, patch: Partial<CandRow>) =>
@@ -436,7 +437,8 @@ export function TodoEditScreen({ id }: { id?: string }) {
     // 수정
     const cur = item ?? detail.data?.item;
     if (!cur) return setSaving(false);
-    await editItem(cur, { title: draft.title.trim(), body: draft.body?.trim() ? draft.body : null, dueDate: draft.due, pinned: draft.pinned });
+    // 저장하지 못했으면 화면에 그대로 둔다(안내는 저장 쪽에서 띄운다).
+    if (!(await editItem(cur, { title: draft.title.trim(), body: draft.body?.trim() ? draft.body : null, dueDate: draft.due, pinned: draft.pinned }))) return setSaving(false);
     const before = detail.data?.candidates ?? [];
     const kind = draft.cands?.kind ?? 'text';
     const keep = new Map(cands.map((r) => [r.id, r]));

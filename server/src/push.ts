@@ -68,7 +68,7 @@ export class Pusher implements ActivityListener {
         entry.ids.add(activityId);
         continue;
       }
-      const timer = setTimeout(() => void this.flushActivity(u.id), this.delayMs);
+      const timer = setTimeout(() => void this.flushActivity(u.id).catch(() => {}), this.delayMs);
       timer.unref?.();
       this.pending.set(u.id, { timer, ids: new Set([activityId]) });
     }

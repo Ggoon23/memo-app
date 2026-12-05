@@ -148,7 +148,10 @@ export function keepScreenOn(onChange: (on: boolean) => void): () => void {
   const acquire = async () => {
     if (stopped || document.visibilityState !== 'visible') return;
     try {
-      sentinel = await wl.request('screen');
+      const got = await wl.request('screen');
+      // 기다리는 사이 화면을 나갔으면 바로 놓는다.
+      if (stopped) return void got.release().catch(() => {});
+      sentinel = got;
       onChange(true);
       sentinel.addEventListener('release', () => onChange(false));
     } catch {

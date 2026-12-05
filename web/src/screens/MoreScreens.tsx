@@ -70,6 +70,8 @@ export default function MoreScreen() {
   const perm = typeof Notification === 'undefined' ? 'unsupported' : Notification.permission;
   const logout = async () => {
     if (!confirm('로그아웃할까요? 다시 들어오려면 초대코드가 필요해요.')) return;
+    // 로그아웃한 기기로 알림이 계속 가지 않게 이 기기의 구독을 먼저 지운다.
+    await dropPushSubscription().catch(() => {});
     await api('/api/logout', { method: 'POST', body: {} }).catch(() => {});
     await goInvite();
   };
@@ -344,10 +346,30 @@ function urlBase64ToUint8Array(base64: string): Uint8Array<ArrayBuffer> {
 
 const DAY_OPTIONS = [7, 3, 1];
 
+/** 이 기기의 푸시 구독. 서비스 워커가 아직 없으면(오프라인으로 시작한 경우 등) 기다리지 않고 null. */
+async function currentPushSubscription(): Promise<PushSubscription | null> {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return (await reg?.pushManager.getSubscription()) ?? null;
+}
+
+async function dropPushSubscription(): Promise<void> {
+  const sub = await currentPushSubscription();
+  if (!sub) return;
+  await api('/api/push/subscribe', { method: 'DELETE', body: { endpoint: sub.endpoint } }).catch(() => {});
+  await sub.unsubscribe();
+}
+
 export function NotificationsScreen() {
   const settings = useSettings();
   const [perm, setPerm] = useState(() => (typeof Notification === 'undefined' ? 'unsupported' : Notification.permission));
   const [busy, setBusy] = useState(false);
+  // 권한만 있고 구독이 없으면 알림이 오지 않는다. 실제 구독이 있는지로 "켜짐"을 정한다.
+  const [subscribed, setSubscribed] = useState(false);
+  useEffect(() => {
+    void currentPushSubscription().then((sub) => setSubscribed(!!sub), () => {});
+  }, []);
+  const on = perm === 'granted' && subscribed;
   const s = settings.data;
   const isIos = /iPhone|iPad/.test(navigator.userAgent);
   const standalone = matchMedia('(display-mode: standalone)').matches;
@@ -375,6 +397,7 @@ export function NotificationsScreen() {
       const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(s.vapidPublicKey) }));
       const json = sub.toJSON();
       await api('/api/push/subscribe', { method: 'POST', body: { endpoint: json.endpoint, keys: { p256dh: json.keys?.p256dh, auth: json.keys?.auth } } });
+      setSubscribed(true);
       toast('알림을 켰어요');
     } catch {
       toast('알림을 켜지 못했어요');
@@ -386,13 +409,11 @@ export function NotificationsScreen() {
   const disable = async () => {
     setBusy(true);
     try {
-      const reg = await navigator.serviceWorker.ready;
-      const sub = await reg.pushManager.getSubscription();
-      if (sub) {
-        await api('/api/push/subscribe', { method: 'DELETE', body: { endpoint: sub.endpoint } }).catch(() => {});
-        await sub.unsubscribe();
-      }
+      await dropPushSubscription();
+      setSubscribed(false);
       toast('이 기기의 알림을 껐어요');
+    } catch {
+      toast('알림을 끄지 못했어요');
     } finally {
       setBusy(false);
     }
@@ -404,11 +425,11 @@ export function NotificationsScreen() {
       <div className="flex flex-col gap-(--space-12) px-(--space-16) pb-(--space-24)">
         <div className="flex flex-col gap-(--space-12) rounded-md bg-surface p-(--space-16)">
           <p className="text-[15px]">
-            이 기기 알림: <b>{perm === 'granted' ? '켜짐' : perm === 'denied' ? '막힘' : perm === 'unsupported' ? '지원 안 함' : '꺼짐'}</b>
+            이 기기 알림: <b>{on ? '켜짐' : perm === 'denied' ? '막힘' : perm === 'unsupported' ? '지원 안 함' : '꺼짐'}</b>
           </p>
           {isIos && !standalone && <p className="text-[13px] text-warn-text">iPhone은 홈 화면에 추가한 앱에서만 알림을 받을 수 있어요(iOS 16.4 이상).</p>}
           {perm === 'denied' && <p className="text-[13px] text-text-muted">기기 설정에서 이 앱의 알림을 허용해 주세요.</p>}
-          {perm !== 'granted' ? (
+          {!on ? (
             <button type="button" disabled={busy || perm === 'unsupported' || perm === 'denied'} onClick={() => void enable()} className="min-h-12 rounded-md bg-accent text-[16px] font-bold text-on-accent disabled:opacity-40">
               알림 켜기
             </button>

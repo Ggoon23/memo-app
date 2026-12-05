@@ -1,0 +1,11 @@
+# /etc/systemd/system/geo-block.timer  (목록은 자주 바뀌지 않으므로 한 달에 한 번이면 된다)
+[Unit]
+Description=Refresh China/Australia block list monthly
+
+[Timer]
+OnCalendar=monthly
+RandomizedDelaySec=6h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

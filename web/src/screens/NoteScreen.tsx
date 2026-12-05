@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { EditBar, EmptyState, LinkText } from '../components/ui.tsx';
 import { createNote, deleteItem, editItem } from '../lib/actions.ts';
 import { getData, useData, useMe } from '../lib/data.ts';
-import { clearDraft, useDraft } from '../lib/draft.ts';
+import { clearDraft, readDraft, saveDraft, useDraft } from '../lib/draft.ts';
 import { ago } from '../lib/format.ts';
 import { goBack } from '../lib/nav.ts';
 import { useItemDetail } from '../lib/queries.ts';
@@ -23,25 +23,34 @@ interface NoteDraft {
   baseAt: number;
 }
 
+const isDirty = (d: NoteDraft) => d.title !== d.base.title || d.body !== d.base.body;
+
+/** 메모별 저장 줄. 화면이 다시 만들어져도(폴드 전환) 저장이 겹치지 않고 차례로 돈다. */
+const saveQueue = new Map<string, Promise<boolean>>();
+
 export function NoteScreen({ id }: { id?: string }) {
   const key = `note:${id ?? 'new'}`;
+  // 새로 들어왔을 때, 예전에 열었다 나간 값이 이미 저장된 것이면 버리고 최신을 받는다. 저장 못 한 글만 되살린다.
   const [draft, setDraft] = useDraft<NoteDraft>(key, () => ({
     noteId: id ?? null, loaded: !id, title: '', body: '', pinned: false, base: { title: '', body: '' }, baseAt: 0,
-  }));
+  }), (saved) => !isDirty(saved));
   const me = useMe();
   const data = useData();
   const detail = useItemDetail(draft.noteId);
   const [savedAt, setSavedAt] = useState<number | null>(null);
   const [remote, setRemote] = useState<{ title: string; body: string; at: number } | null>(null);
   const [editingBody, setEditingBody] = useState(!id);
-  const saving = useRef(false);
+  const [retry, setRetry] = useState(0);
+  const leaving = useRef(false);
   const latest = useRef(draft);
   latest.current = draft;
+  const detailItem = useRef(detail.data?.item);
+  detailItem.current = detail.data?.item;
 
-  // 처음 열 때 본문 전체를 받아 채운다.
+  // 처음 열 때 본문 전체를 받아 채운다. 캐시에 남은 옛 내용이 아니라 방금 받은 것만 쓴다.
   useEffect(() => {
     const d = detail.data;
-    if (!d || d.item.type !== 'note') return;
+    if (!d || d.item.type !== 'note' || detail.isFetching) return;
     const cur = latest.current;
     if (!cur.loaded) {
       const v = { title: d.item.title, body: d.body ?? '' };
@@ -51,47 +60,65 @@ export function NoteScreen({ id }: { id?: string }) {
     // 상대가 바꿨다는 신호로 다시 받은 경우
     if (d.item.updatedAt > cur.baseAt && d.item.updatedBy !== me?.me.id) {
       const v = { title: d.item.title, body: d.body ?? '' };
-      const dirty = cur.title !== cur.base.title || cur.body !== cur.base.body;
-      if (dirty) setRemote({ ...v, at: d.item.updatedAt });
+      if (v.title === cur.base.title && v.body === cur.base.body) return;
+      if (isDirty(cur)) setRemote({ ...v, at: d.item.updatedAt });
       else setDraft({ ...cur, ...v, base: v, baseAt: d.item.updatedAt, pinned: d.item.pinned });
     }
-  }, [detail.data, me, setDraft]);
+  }, [detail.data, detail.isFetching, me, setDraft]);
 
-  const flush = useCallback(async () => {
-    const cur = latest.current;
-    if (saving.current || !cur.loaded) return;
+  /** 바뀐 칸만 저장한다. 저장했거나 저장할 것이 없으면 true, 실패하면 false. */
+  const saveOnce = useCallback(async (): Promise<boolean> => {
+    let cur = latest.current;
+    // 같은 메모의 다른 화면(폴드 전환 전의 화면)이 먼저 저장했으면 그 결과를 이어받는다.
+    const stored = readDraft<NoteDraft>(key);
+    if (stored && stored.noteId && (!cur.noteId || stored.baseAt > cur.baseAt)) {
+      cur = { ...cur, noteId: stored.noteId, base: stored.base, baseAt: stored.baseAt };
+    }
+    if (!cur.loaded || !isDirty(cur)) return true;
     const changed: { title?: string; body?: string } = {};
     if (cur.title !== cur.base.title) changed.title = cur.title;
     if (cur.body !== cur.base.body) changed.body = cur.body;
-    if (Object.keys(changed).length === 0) return;
-    saving.current = true;
-    try {
-      if (!cur.noteId) {
-        // 제목과 본문이 모두 비어 있으면 저장하지 않는다.
-        if (!cur.title.trim() && !cur.body.trim()) return;
-        const newId = await createNote({ title: cur.title, body: cur.body, pinned: cur.pinned });
-        if (!newId) return;
-        setDraft((d) => ({ ...d, noteId: newId, base: { title: cur.title, body: cur.body }, baseAt: Date.now() }));
-      } else {
-        const item = getData().items[cur.noteId];
-        if (!item) return;
-        const ok = await editItem(item, changed);
-        if (!ok) return;
-        setDraft((d) => ({ ...d, base: { title: cur.title, body: cur.body }, baseAt: Date.now() }));
-      }
-      setSavedAt(Date.now());
-    } finally {
-      saving.current = false;
+    let noteId = cur.noteId;
+    if (!noteId) {
+      // 제목과 본문이 모두 비어 있으면 저장하지 않는다.
+      if (!cur.title.trim() && !cur.body.trim()) return true;
+      noteId = await createNote({ title: cur.title, body: cur.body, pinned: cur.pinned });
+      if (!noteId) return false;
+    } else {
+      const item = getData().items[noteId] ?? detailItem.current;
+      if (!item) return false;
+      if (!(await editItem(item, changed))) return false;
     }
-  }, [setDraft]);
+    // 기준 시각은 서버가 돌려준 수정 시각을 쓴다(기기 시계가 틀려도 상대 수정을 제대로 가린다).
+    const saved = { noteId, base: { title: cur.title, body: cur.body }, baseAt: getData().items[noteId]?.updatedAt ?? Date.now() };
+    // 화면이 이미 닫혔어도 저장소에는 "저장됨"으로 남긴다(다음에 열 때 낡은 값이 되살아나지 않게).
+    saveDraft(key, { ...latest.current, ...saved });
+    setDraft((d) => ({ ...d, ...saved }));
+    setSavedAt(Date.now());
+    // 내 글을 저장했으면 상대 수정 안내는 내린다(이제 서버에는 내 글이 있다).
+    setRemote(null);
+    return true;
+  }, [key, setDraft]);
 
-  // 입력이 2초 멈추면 저장
-  const dirty = draft.title !== draft.base.title || draft.body !== draft.base.body;
+  /** 앞선 저장이 끝난 뒤 이어서 저장한다(저장 중에 더 쓴 글자도 놓치지 않는다). */
+  const flush = useCallback((): Promise<boolean> => {
+    const next = (saveQueue.get(key) ?? Promise.resolve(true)).then(saveOnce, saveOnce).catch(() => false);
+    saveQueue.set(key, next);
+    void next.then((ok) => {
+      if (saveQueue.get(key) === next) saveQueue.delete(key);
+      // 실패하면 잠시 뒤 다시 해 본다.
+      if (!ok) setTimeout(() => setRetry((n) => n + 1), 8000);
+    });
+    return next;
+  }, [key, saveOnce]);
+
+  // 입력이 2초 멈추면 저장. 상대 수정 안내가 떠 있는 동안은 고르기 전까지 기다린다.
+  const dirty = isDirty(draft);
   useEffect(() => {
-    if (!dirty) return;
+    if (!dirty || remote) return;
     const t = setTimeout(() => void flush(), AUTOSAVE_MS);
     return () => clearTimeout(t);
-  }, [draft.title, draft.body, dirty, flush]);
+  }, [draft.title, draft.body, dirty, remote, retry, flush]);
 
   // 화면을 나가거나 앱을 내리면 저장
   useEffect(() => {
@@ -104,7 +131,12 @@ export function NoteScreen({ id }: { id?: string }) {
   }, [flush]);
 
   const leave = async () => {
-    await flush();
+    if (leaving.current) return;
+    leaving.current = true;
+    const ok = await flush();
+    leaving.current = false;
+    // 저장하지 못했으면 나가지 않는다(글이 사라지지 않게). 안내는 저장 쪽에서 띄운다.
+    if (!ok) return;
     clearDraft(key);
     goBack('/');
   };

@@ -291,8 +291,9 @@ export function markGifticonUsed(id: string, onUndo?: () => void): Promise<boole
 export async function unuseGifticon(id: string): Promise<boolean> {
   try {
     await patch(`/api/gifticons/${id}`, { used: false });
-    await syncNow().catch(() => {});
-    setCounts({ usedGifticons: Math.max(0, getData().counts.usedGifticons - 1) });
+    // 동기화가 되면 개수도 서버 값으로 맞춰진다. 안 됐을 때만 직접 줄인다.
+    const synced = await syncNow().then(() => true, () => false);
+    if (!synced) setCounts({ usedGifticons: Math.max(0, getData().counts.usedGifticons - 1) });
     return true;
   } catch {
     toast('저장하지 못했어요');

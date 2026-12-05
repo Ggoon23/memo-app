@@ -10,3 +10,8 @@ mkdir -p "$OUT"
 sqlite3 "$DB" ".backup '$OUT/app-$STAMP.db'"
 gzip -f "$OUT/app-$STAMP.db"
 find "$OUT" -name 'app-*.db.gz' -mtime +7 -delete
+# 기프티콘 사진도 복사해 둔다(없으면 DB만 되살려도 바코드를 볼 수 없다). 사진은 바뀌지 않으므로 새 것만 복사된다.
+if [ -d /srv/data/uploads ]; then
+	mkdir -p "$OUT/uploads"
+	cp -pn /srv/data/uploads/*.jpg "$OUT/uploads/" 2>/dev/null || true
+fi

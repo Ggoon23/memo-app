@@ -88,6 +88,17 @@ function merge<T extends { id: string }>(prev: Record<string, T>, changed: T[], 
   return next;
 }
 
+/** 저장 요청이 가고 있는 행. 그동안 도착한 동기화 응답의 옛 값으로 덮어쓰지 않는다. */
+const inflight = new Map<string, number>();
+let skippedWhileSaving = false;
+function notSaving<T extends { id: string }>(table: string, rows: T[]): T[] {
+  return rows.filter((r) => {
+    if (!inflight.has(`${table}:${r.id}`)) return true;
+    skippedWhileSaving = true;
+    return false;
+  });
+}
+
 let syncing: Promise<void> | null = null;
 let again = false;
 
@@ -114,10 +125,13 @@ export function syncNow(): Promise<void> {
               counts: res.counts,
             }
           : {
-              cursor: res.cursor,
-              items: merge(cur.items, res.items, res.removed.items),
-              shoppingLists: merge(cur.shoppingLists, res.shoppingLists, res.removed.shoppingLists),
-              gifticons: merge(cur.gifticons, res.gifticons, res.removed.gifticons),
+              // 건너뛴 행이 있으면 다음 동기화에서 다시 받도록 기준 시각을 올리지 않는다.
+              cursor: [...notSaving('items', res.items), ...notSaving('shoppingLists', res.shoppingLists), ...notSaving('gifticons', res.gifticons)].length
+                === res.items.length + res.shoppingLists.length + res.gifticons.length ? res.cursor : cur.cursor,
+              items: merge(cur.items, notSaving('items', res.items), res.removed.items),
+              shoppingLists: merge(cur.shoppingLists, notSaving('shoppingLists', res.shoppingLists), res.removed.shoppingLists),
+              // 사용한 기프티콘은 이 목록에 두지 않는다("사용함"은 열 때 따로 받는다).
+              gifticons: merge(cur.gifticons, notSaving('gifticons', res.gifticons).filter((g) => g.usedAt == null), [...res.removed.gifticons, ...res.gifticons.filter((g) => g.usedAt != null).map((g) => g.id)]),
               counts: res.counts,
             },
       );
@@ -163,6 +177,20 @@ export async function optimistic<T extends Table>(
   send: () => Promise<MutationResult | void>,
 ): Promise<boolean> {
   const before = ids.map((id) => getData()[table][id]);
+  const keys = ids.map((id) => `${table}:${id}`);
+  for (const k of keys) inflight.set(k, (inflight.get(k) ?? 0) + 1);
+  const release = () => {
+    for (const k of keys) {
+      const n = (inflight.get(k) ?? 1) - 1;
+      if (n > 0) inflight.set(k, n);
+      else inflight.delete(k);
+    }
+    // 저장하는 동안 건너뛴 변경이 있으면 끝난 뒤 다시 맞춘다.
+    if (inflight.size === 0 && skippedWhileSaving) {
+      skippedWhileSaving = false;
+      void syncNow().catch(() => {});
+    }
+  };
   apply();
   try {
     const res = await send();
@@ -179,6 +207,8 @@ export async function optimistic<T extends Table>(
     dropRows(table, created);
     toast('저장하지 못했어요');
     return false;
+  } finally {
+    release();
   }
 }
 

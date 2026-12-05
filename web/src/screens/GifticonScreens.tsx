@@ -142,7 +142,7 @@ export function GifticonViewScreen({ id }: { id: string }) {
   }, [local]);
   const g = local ?? snapshot;
   const [justUsed, setJustUsed] = useState(false);
-  const usedNow = justUsed || (g?.usedAt != null && !local);
+  const usedNow = justUsed || g?.usedAt != null;
   const [view, setView] = useState<'barcode' | 'photo'>('barcode');
   const [svg, setSvg] = useState<string | null | 'loading'>('loading');
   const [awake, setAwake] = useState(false);
@@ -337,6 +337,8 @@ interface GifticonDraft {
 const EMPTY: GifticonDraft = { barcodeValue: '', barcodeFormat: null, name: '', brand: '', expiresOn: '', memo: '' };
 
 /** 고른 사진과 줄인 이미지는 저장소에 못 넣으므로 모듈 안에 둔다(폴드로 화면이 다시 그려져도 남는다). */
+/** 사진을 고른 순번. 늦게 끝난 앞 사진의 결과를 버리는 데 쓴다. */
+let pickTurn = 0;
 let picked: { fileName: string; image: Blob; thumb: Blob; width: number; height: number; preview: string; status: 'detecting' | 'found' | 'missing' } | null = null;
 
 export function NewGifticonScreen() {
@@ -355,12 +357,16 @@ export function NewGifticonScreen() {
 
   const onFile = async (file: File | undefined) => {
     if (!file) return;
-    if (picked) URL.revokeObjectURL(picked.preview);
+    // 바코드를 찾는 동안 사진을 다시 고르거나 화면을 나가면, 늦게 끝난 앞의 결과는 버린다.
+    const turn = ++pickTurn;
     try {
       const imgs = await makeImages(file);
+      if (turn !== pickTurn) return;
+      if (picked) URL.revokeObjectURL(picked.preview);
       setPicked({ fileName: file.name, ...imgs, preview: URL.createObjectURL(imgs.thumb), status: 'detecting' });
       // 줄이기 전 원본으로 찾는다.
       const found = await detectBarcode(file).catch(() => null);
+      if (turn !== pickTurn) return;
       if (found) set({ barcodeValue: found.value, barcodeFormat: found.format });
       setPicked(picked ? { ...picked, status: found ? 'found' : 'missing' } : null);
     } catch {
@@ -369,6 +375,7 @@ export function NewGifticonScreen() {
   };
 
   const leave = () => {
+    pickTurn++;
     if (picked) URL.revokeObjectURL(picked.preview);
     picked = null;
     clearDraft('gifticon:new');

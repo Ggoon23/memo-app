@@ -27,9 +27,14 @@ self.addEventListener('notificationclick', (event) => {
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const w of windows) {
         if (new URL(w.url).origin === self.location.origin) {
-          await w.focus();
-          if ('navigate' in w) await w.navigate(url);
-          return;
+          // 열린 창을 옮기지 못하면(이 서비스 워커가 맡지 않은 창) 새로 연다.
+          try {
+            await w.focus();
+            if ('navigate' in w) await w.navigate(url);
+            return;
+          } catch {
+            break;
+          }
         }
       }
       await self.clients.openWindow(url);

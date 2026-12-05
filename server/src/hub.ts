@@ -10,7 +10,7 @@ export class Hub {
   private readonly connections = new Map<string, Connection>();
   /** 같은 항목이 계속 바뀔 때 신호를 줄이기 위한 기록(계획서 5.2절 17번) */
   private readonly lastSent = new Map<string, number>();
-  private readonly pending = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly pending = new Map<string, { timer: ReturnType<typeof setTimeout>; except: string | null }>();
 
   add(connId: string, userId: string, send: (data: string) => void): () => void {
     this.connections.set(connId, { userId, send });
@@ -44,13 +44,23 @@ export class Hub {
       this.broadcast(topics, exceptConnId);
       return;
     }
-    if (this.pending.has(key)) return;
-    const timer = setTimeout(() => {
+    const waiting = this.pending.get(key);
+    if (waiting) {
+      // 기다리는 동안 다른 연결도 바꿨으면 모두에게 보낸다(먼저 바꾼 쪽도 상대의 변경을 알아야 한다).
+      if (waiting.except !== (exceptConnId ?? null)) waiting.except = null;
+      return;
+    }
+    const entry = { except: exceptConnId ?? null, timer: setTimeout(() => {
       this.pending.delete(key);
-      this.lastSent.set(key, Date.now());
-      this.broadcast(topics, exceptConnId);
-    }, minIntervalMs - (now - last));
-    timer.unref?.();
-    this.pending.set(key, timer);
+      const t = Date.now();
+      this.lastSent.set(key, t);
+      this.broadcast(topics, entry.except);
+      // 오래된 기록은 지운다(항목 수만큼 계속 쌓이지 않게).
+      if (this.lastSent.size > 500) {
+        for (const [k, at] of this.lastSent) if (t - at > 60_000) this.lastSent.delete(k);
+      }
+    }, minIntervalMs - (now - last)) };
+    entry.timer.unref?.();
+    this.pending.set(key, entry);
   }
 }

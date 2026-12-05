@@ -1,8 +1,13 @@
 # /etc/nft-guard.nft  (nft-guard.service가 부팅할 때 불러온다)
 # 과금 방지(계획서 5장, 12장). GCP 방화벽 뒤에서 한 번 더 거른다.
+#  - 중국·호주 주소(geo_block)는 들어오는 것도 나가는 것도 버린다. 무료 1GB에 이 두 곳은 들어가지 않아
+#    1바이트부터 과금되기 때문이다. 목록은 geo-block-update가 채운다(/etc/nft-geo.nft).
 #  - IP 하나가 새 연결을 너무 많이 열면 TLS 인사 전에 버린다(나가는 전송량이 생기지 않는다).
-#  - 인터넷으로 나가는 바이트를 센다. egress-guard가 1분마다 읽어 월 합계를 내고,
+#  - 인터넷으로 나가는 속도를 초당 1MB로 묶는다. egress-guard가 1분마다 합계를 보므로,
+#    그 사이에 한도를 넘겨도 60MB 남짓까지만 넘는다.
+#  - 인터넷으로 나가는 바이트를 센다. egress-guard가 1분마다 읽어 하루·월 합계를 내고,
 #    한도를 넘으면 blocked_ports에 80, 443을 넣어 막는다.
+#  - hardcap은 egress-guard가 멈췄을 때를 위한 두 번째 잠금이다(부팅 뒤 950MB가 나가면 웹 응답을 버린다).
 # 다른 프로그램의 규칙을 건드리지 않도록 자기 테이블만 지우고 다시 만든다.
 table inet guard
 delete table inet guard
@@ -10,6 +15,15 @@ delete table inet guard
 table inet guard {
 	set blocked_ports {
 		type inet_service
+	}
+	# 월 한도를 넘으면 egress-guard가 22를 넣는다. 그동안 SSH 새 연결은 전체 합쳐 분당 6개만 받는다.
+	set ssh_tight {
+		type inet_service
+	}
+	set geo_block {
+		type ipv4_addr
+		flags interval
+		auto-merge
 	}
 	set web_rate {
 		type ipv4_addr
@@ -25,11 +39,16 @@ table inet guard {
 	}
 	counter egress {
 	}
+	quota hardcap {
+		over 950 mbytes
+	}
 
 	chain input {
 		type filter hook input priority filter; policy accept;
 		iifname "lo" accept
+		ip saddr @geo_block drop
 		tcp dport @blocked_ports drop
+		tcp dport @ssh_tight ct state new limit rate over 6/minute burst 3 packets drop
 		# HTTP/2라 앱을 열 때 새 연결은 한두 개다. 새 연결 하나에 TLS 인사로 약 6KB가 나가므로 IP당 분당 20개로 묶는다.
 		tcp dport { 80, 443 } ct state new add @web_rate { ip saddr limit rate over 20/minute burst 30 packets } drop
 		tcp dport 22 ct state new add @ssh_rate { ip saddr limit rate over 30/minute burst 30 packets } drop
@@ -37,7 +56,13 @@ table inet guard {
 
 	chain output {
 		type filter hook output priority filter; policy accept;
-		# 내부망과 메타데이터 서버는 빼고 센다. 그 밖(백업 업로드 등)은 넉넉하게 센다.
-		oifname "ens4" ip daddr != { 10.0.0.0/8, 169.254.0.0/16 } counter name egress
+		oifname != "ens4" accept
+		# 내부망과 메타데이터 서버는 과금되지 않으므로 세지 않는다.
+		ip daddr { 10.0.0.0/8, 169.254.0.0/16 } accept
+		ip daddr @geo_block drop
+		tcp sport { 80, 443 } quota name "hardcap" drop
+		limit rate over 1 mbytes/second burst 4 mbytes drop
+		# 여기까지 온 것만 실제로 나간다. 그 밖(백업 업로드 등)도 함께 센다.
+		counter name egress
 	}
 }

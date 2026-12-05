@@ -1,0 +1,10 @@
+# /etc/systemd/system/geo-block.service
+[Unit]
+Description=Refresh China/Australia block list
+After=nft-guard.service network-online.target
+Requires=nft-guard.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/geo-block-update

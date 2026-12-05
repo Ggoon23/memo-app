@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Component, Suspense, lazy, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useLocation } from 'wouter';
 import { NewSheet } from './components/NewSheet.tsx';
@@ -96,6 +96,25 @@ function useWide(): boolean {
   return wide;
 }
 
+/** 화면 파일을 받지 못했을 때(오프라인에서 처음 여는 화면, 배포 직후) 흰 화면 대신 안내를 보여준다. */
+class LoadGuard extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-(--space-12) p-(--space-24) text-center">
+        <p className="text-text-muted">화면을 불러오지 못했어요. 인터넷을 확인해 주세요.</p>
+        <button type="button" className="h-11 rounded-md bg-accent px-(--space-20) font-bold text-on-accent" onClick={() => window.location.reload()}>
+          다시 시도
+        </button>
+      </div>
+    );
+  }
+}
+
 let bootPromise: Promise<BootState> | null = null;
 
 export function App() {
@@ -110,6 +129,18 @@ export function App() {
     void bootPromise.then(setState);
     return onUpdateReady(() => setUpdateReady(true));
   }, []);
+
+  // 오프라인으로 시작했으면, 연결이 돌아오거나 앱을 다시 볼 때 다시 시작해 본다.
+  useEffect(() => {
+    if (state !== 'offline') return;
+    const again = () => {
+      if (document.visibilityState !== 'visible') return;
+      void boot().then((next) => next !== 'error' && setState(next));
+    };
+    if (online) again();
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, [state, online]);
 
   if (state === 'loading') return null;
   if (state === 'error') {
@@ -140,6 +171,7 @@ export function App() {
             새 버전이 있어요 · 새로 고침
           </button>
         )}
+        <LoadGuard key={tab}>
         <Suspense fallback={null}>
           {wide && tab !== 'calendar' ? (
             <div className="flex min-h-0 flex-1">
@@ -160,6 +192,7 @@ export function App() {
             </main>
           )}
         </Suspense>
+        </LoadGuard>
       </div>
       {showTabBar && <TabBar />}
       <NewSheet />

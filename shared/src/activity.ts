@@ -92,7 +92,8 @@ export function decideGrouping(last: ActivityRowLike | null | undefined, next: A
   if (age > GROUP_WINDOW_MS) return { kind: 'new' };
   if ((last.parentId ?? null) !== (next.parentId ?? null)) return { kind: 'new' };
   // 상위 없는 수정·체크는 대상마다 따로 둔다(서로 다른 메모 수정이 한 줄로 합쳐지면 헷갈린다).
-  if (next.parentId == null && (next.action === 'update' || next.action === 'candidate_check' || next.action === 'candidate_choose')) {
+  // 기프티콘 사용·사용 취소도 따로 둔다(하나만 되돌릴 때 그 줄만 지울 수 있게).
+  if (next.parentId == null && (next.action === 'update' || next.action === 'candidate_check' || next.action === 'candidate_choose' || next.action === 'use' || next.action === 'unuse')) {
     return { kind: 'new' };
   }
   const prev = parseSummary(last.summary);

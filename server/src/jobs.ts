@@ -49,12 +49,12 @@ export async function runGifticonExpiry(d: JobDeps): Promise<number> {
     const rows = d.db.select().from(gifticons)
       .where(and(isNull(gifticons.deletedAt), isNull(gifticons.usedAt), gte(gifticons.expiresOn, today), lte(gifticons.expiresOn, addDays(today, Math.max(...days)))))
       .all();
-    const due: { name: string; left: number }[] = [];
+    const due: { id: string; name: string; left: number }[] = [];
     for (const g of rows) {
       const left = diffDays(g.expiresOn, today);
       if (!days.includes(left)) continue;
       const r = d.db.insert(notificationLog).values({ kind: `gifticon_d${left}`, refId: g.id, userId: p.id, sentOn: today }).onConflictDoNothing().run();
-      if (r.changes > 0) due.push({ name: g.brand ? `${g.brand} ${g.name}` : g.name, left });
+      if (r.changes > 0) due.push({ id: g.id, name: g.brand ? `${g.brand} ${g.name}` : g.name, left });
     }
     if (due.length === 0) continue;
     due.sort((a, b) => a.left - b.left);
@@ -62,7 +62,14 @@ export async function runGifticonExpiry(d: JobDeps): Promise<number> {
     const body = due.length === 1
       ? `${due[0]!.name} · ${label(due[0]!.left)}`
       : `${due[0]!.name} · ${label(due[0]!.left)} 외 ${due.length - 1}개`;
-    await d.pusher.sendToUser(p.id, { title: '기프티콘 만료가 다가와요', body, url: '/gifticons', tag: 'gifticon-expiry' });
+    const sent = await d.pusher.sendToUser(p.id, { title: '기프티콘 만료가 다가와요', body, url: '/gifticons', tag: 'gifticon-expiry' });
+    if (sent === 0) {
+      // 한 기기에도 못 보냈으면 기록을 지워 다음 주기(12시 전까지)에 다시 보낸다.
+      for (const g of due) {
+        d.db.delete(notificationLog).where(and(eq(notificationLog.kind, `gifticon_d${g.left}`), eq(notificationLog.refId, g.id), eq(notificationLog.userId, p.id))).run();
+      }
+      continue;
+    }
     total += due.length;
   }
   return total;

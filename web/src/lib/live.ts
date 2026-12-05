@@ -61,15 +61,31 @@ async function refreshMe() {
   }
 }
 
+/** 처음 붙을 때도 동기화할지. 오프라인으로 시작했으면 첫 동기화를 아직 못 했다. */
+let syncOnFirstOpen = false;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
 function connect() {
   if (source || document.visibilityState !== 'visible') return;
-  let openedOnce = false;
+  let openedOnce = syncOnFirstOpen;
   const es = new EventSource('/api/events');
   source = es;
   es.onopen = () => {
     // 끊겼다 다시 붙은 경우 그 사이 신호를 놓쳤을 수 있다.
     if (openedOnce) scheduleSync();
     openedOnce = true;
+    syncOnFirstOpen = false;
+  };
+  es.onerror = () => {
+    // 서버가 오류로 답하면(배포·재시작 중) 브라우저가 다시 붙지 않는다. 잠시 뒤 직접 다시 붙는다.
+    if (es.readyState !== EventSource.CLOSED || source !== es) return;
+    source = null;
+    syncOnFirstOpen = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      connect();
+    }, 15_000);
   };
   es.onmessage = (e) => {
     const msg = JSON.parse(e.data as string) as { conn?: string; t?: ChangeTopic[] };
@@ -86,6 +102,10 @@ function disconnect() {
   source?.close();
   source = null;
   setConnId(null);
+  if (retryTimer) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
   if (timer) {
     clearTimeout(timer);
     timer = null;
@@ -93,7 +113,8 @@ function disconnect() {
 }
 
 /** 앱이 화면에 보일 때만 연결한다. 다시 보이면 동기화 한 번 뒤 연결한다. */
-export function startLive() {
+export function startLive(opts: { syncOnOpen?: boolean } = {}) {
+  if (opts.syncOnOpen) syncOnFirstOpen = true;
   if (started) return;
   started = true;
   document.addEventListener('visibilitychange', () => {

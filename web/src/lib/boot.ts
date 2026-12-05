@@ -49,7 +49,7 @@ export async function boot(): Promise<BootState> {
     if (!isNetworkError(e)) return 'error';
     if (!cachedMe) return 'error';
     applyUserColors(cachedMe);
-    startLive();
+    startLive({ syncOnOpen: true });
     return 'offline';
   }
   void registerServiceWorker();

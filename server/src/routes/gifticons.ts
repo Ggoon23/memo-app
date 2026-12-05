@@ -6,7 +6,7 @@ import { and, asc, desc, eq, isNotNull, isNull, lt } from 'drizzle-orm';
 import { z } from 'zod';
 import { PRESET_BRANDS } from '@memo/shared';
 import type { BrandInfo, MutationResult, Page, SyncGifticon } from '@memo/shared';
-import { brands, gifticons } from '../db/schema.ts';
+import { brands, gifticons, notificationLog } from '../db/schema.ts';
 import { PAGE_SIZE, badInput, beforeParam, connIdOf, dateString, idString, readJson } from '../ctx.ts';
 import type { App, Deps } from '../ctx.ts';
 import { toSyncGifticon } from '../sync.ts';
@@ -85,21 +85,30 @@ export function registerGifticonRoutes(app: App, deps: Deps) {
     const base = randomBytes(16).toString('hex');
     const imageName = `${base}.jpg`;
     const thumbName = `${base}_t.jpg`;
-    fs.mkdirSync(uploadsDir, { recursive: true });
-    fs.writeFileSync(path.join(uploadsDir, imageName), image, { flag: 'wx' });
-    fs.writeFileSync(path.join(uploadsDir, thumbName), thumb, { flag: 'wx' });
-
+    // 사진을 읽는 동안 같은 요청이 먼저 끝났을 수 있다(다시 보내기). 여기부터 저장까지는 끊기지 않는다.
+    const raced = db.select({ id: gifticons.id, updatedAt: gifticons.updatedAt }).from(gifticons).where(eq(gifticons.id, input.id)).get();
+    if (raced) return c.json(raced satisfies MutationResult);
     const userId = c.get('userId');
     const t = now();
-    db.transaction(() => {
-      db.insert(gifticons).values({
-        id: input.id, name: input.name, brand: input.brand, imageName, thumbName,
-        barcodeValue: input.barcodeValue ?? null, barcodeFormat: input.barcodeValue ? (input.barcodeFormat ?? null) : null,
-        expiresOn: input.expiresOn, memo: input.memo ?? null,
-        createdBy: userId, updatedBy: userId, createdAt: t, updatedAt: t,
-      }).run();
-      touchBrand(input.brand, t);
-    });
+    const files = [path.join(uploadsDir, imageName), path.join(uploadsDir, thumbName)];
+    try {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+      fs.writeFileSync(files[0]!, image, { flag: 'wx' });
+      fs.writeFileSync(files[1]!, thumb, { flag: 'wx' });
+      db.transaction(() => {
+        db.insert(gifticons).values({
+          id: input.id, name: input.name, brand: input.brand, imageName, thumbName,
+          barcodeValue: input.barcodeValue ?? null, barcodeFormat: input.barcodeValue ? (input.barcodeFormat ?? null) : null,
+          expiresOn: input.expiresOn, memo: input.memo ?? null,
+          createdBy: userId, updatedBy: userId, createdAt: t, updatedAt: t,
+        }).run();
+        touchBrand(input.brand, t);
+      });
+    } catch (e) {
+      // 저장에 실패하면 주인 없는 파일을 남기지 않는다.
+      for (const f of files) fs.rmSync(f, { force: true });
+      throw e;
+    }
     const connId = connIdOf(c);
     hub.broadcast(['gifticons', 'brands'], connId);
     log.record({ actorId: userId, action: 'create', entityType: 'gifticon', entityId: input.id, parentId: null, title: gifticonTitle(input) }, connId);
@@ -146,7 +155,8 @@ export function registerGifticonRoutes(app: App, deps: Deps) {
       patch.barcodeValue = input.barcodeValue;
       if (input.barcodeValue == null) patch.barcodeFormat = null;
     }
-    if (input.barcodeFormat !== undefined && (patch.barcodeValue ?? row.barcodeValue)) patch.barcodeFormat = input.barcodeFormat;
+    const nextValue = input.barcodeValue !== undefined ? input.barcodeValue : row.barcodeValue;
+    if (input.barcodeFormat !== undefined && nextValue) patch.barcodeFormat = input.barcodeFormat;
     const usedChanged = input.used !== undefined && input.used !== (row.usedAt != null);
     if (usedChanged) {
       patch.usedAt = input.used ? t : null;
@@ -154,6 +164,10 @@ export function registerGifticonRoutes(app: App, deps: Deps) {
     }
     db.transaction(() => {
       db.update(gifticons).set(patch).where(eq(gifticons.id, id)).run();
+      // 유효기간이 바뀌면 만료 알림을 새 날짜에 맞춰 다시 보낼 수 있게 보낸 기록을 지운다.
+      if (input.expiresOn !== undefined && input.expiresOn !== row.expiresOn) {
+        db.delete(notificationLog).where(eq(notificationLog.refId, id)).run();
+      }
       if (input.brand !== undefined && input.brand !== row.brand) touchBrand(input.brand, t);
     });
     const connId = connIdOf(c);

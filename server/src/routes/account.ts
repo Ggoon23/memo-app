@@ -1,7 +1,7 @@
 // 활동 내역, 휴지통, 알림 설정, 푸시 구독(계획서 6.2절, 8.6~8.8절).
 import { randomUUID } from 'node:crypto';
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
-import { and, desc, eq, inArray, isNotNull, isNull, lt } from 'drizzle-orm';
+import { and, desc, eq, inArray, isNotNull, isNull, lt, ne, or } from 'drizzle-orm';
 import { z } from 'zod';
 import type { ActivityRow, ItemType, SettingsResponse, TrashRow, TrashType } from '@memo/shared';
 import { activity, activityReads, gifticons, items, pushSubscriptions, settings, shoppingLists } from '../db/schema.ts';
@@ -14,8 +14,19 @@ const settingsSchema = z.strictObject({
   notifyGifticonDays: z.array(z.number().int().min(0).max(30)).max(5).optional(),
 });
 
+/** 푸시를 보낼 수 있는 곳: 브라우저 회사의 푸시 서버만. 서버가 임의의 주소로 요청을 보내지 않게 한다. */
+const PUSH_HOSTS = /(^|\.)(fcm\.googleapis\.com|push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
+export function isPushEndpoint(u: string): boolean {
+  try {
+    const url = new URL(u);
+    return url.protocol === 'https:' && url.port === '' && url.username === '' && PUSH_HOSTS.test(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 const subscribeSchema = z.strictObject({
-  endpoint: z.string().url().max(1000).refine((u) => u.startsWith('https://'), 'https만'),
+  endpoint: z.string().max(1000).refine(isPushEndpoint, '푸시 서버 주소만'),
   keys: z.strictObject({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
 });
 
@@ -73,8 +84,8 @@ export function registerAccountRoutes(app: App, deps: Deps) {
     const itemRows = db.select({
       id: items.id, type: items.type, title: items.title, deletedAt: items.deletedAt, updatedBy: items.updatedBy, listDeletedAt: shoppingLists.deletedAt,
     }).from(items).leftJoin(shoppingLists, eq(shoppingLists.id, items.listId))
-      .where(deletedBefore(items)).orderBy(desc(items.deletedAt)).limit(PAGE_SIZE * 3).all()
-      .filter((r) => r.listDeletedAt == null || r.listDeletedAt !== r.deletedAt).slice(0, PAGE_SIZE);
+      .where(and(deletedBefore(items), or(isNull(shoppingLists.deletedAt), ne(shoppingLists.deletedAt, items.deletedAt))))
+      .orderBy(desc(items.deletedAt)).limit(PAGE_SIZE).all();
     const listRows = db.select().from(shoppingLists).where(deletedBefore(shoppingLists)).orderBy(desc(shoppingLists.deletedAt)).limit(PAGE_SIZE).all();
     const gRows = db.select().from(gifticons).where(deletedBefore(gifticons)).orderBy(desc(gifticons.deletedAt)).limit(PAGE_SIZE).all();
     const all: TrashRow[] = [
@@ -148,6 +159,8 @@ export function registerAccountRoutes(app: App, deps: Deps) {
       if (!db.select({ id: gifticons.id }).from(gifticons).where(and(eq(gifticons.id, id), isNotNull(gifticons.deletedAt))).get()) return c.body(null, 404);
       purgeGifticons(db, [id], uploadsDir);
     }
+    // 상대 기기의 휴지통 목록도 다시 읽게 한다.
+    hub.broadcast([type === 'gifticon' ? 'gifticons' : type === 'list' ? 'lists' : 'items'], connIdOf(c));
     return c.json({ ok: true });
   });
 
