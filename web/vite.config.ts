@@ -34,9 +34,9 @@ export default defineConfig({
       registerType: 'prompt',
       includeManifestIcons: false,
       manifest: {
-        // 앱 이름은 미정(계획서 12장). 정해지면 여기와 index.html, invite.html을 바꾼다.
-        name: '우리 메모',
-        short_name: '메모',
+        // 앱 이름을 바꾸면 여기와 index.html, public/invite.html을 같이 바꾼다.
+        name: 'TYMO',
+        short_name: 'TYMO',
         lang: 'ko',
         display: 'standalone',
         start_url: '/',

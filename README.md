@@ -47,4 +47,4 @@ deploy/      Caddyfile, systemd, 백업, DuckDNS
 - 화면 주소를 추가하면 `server/src/app.ts`의 `APP_ROUTES`에도 넣는다. 빠지면 세션 없는 사람이 `/invite`로 가지 않고 404를 본다.
 - 삭제는 `deleted_at`과 `updated_at`을 함께 올린다. 그래야 변경분 동기화에 잡힌다.
 - 색·간격·모서리는 `web/src/styles.css`의 변수만 쓴다. 값을 직접 쓰지 않는다.
-- 앱 이름("우리 메모")과 아이콘은 임시다. 정해지면 `web/vite.config.ts`, `web/index.html`, `web/public/invite.html`을 바꾸고 `scripts/make-icons.mjs` 대신 실제 아이콘을 넣는다.
+- 앱 이름은 TYMO다. 바꾸려면 `web/vite.config.ts`, `web/index.html`, `web/public/invite.html`을 함께 바꾼다. 아이콘은 아직 임시라, 정해지면 `scripts/make-icons.mjs` 대신 실제 아이콘을 넣는다.
