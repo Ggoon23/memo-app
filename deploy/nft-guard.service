@@ -1,0 +1,15 @@
+# /etc/systemd/system/nft-guard.service  (계획서 5장 과금 방지. guard.nft를 불러온다)
+[Unit]
+Description=nftables guard (per-IP limits, egress counter)
+Wants=network-pre.target
+Before=network-pre.target caddy.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nft-guard.nft
+ExecReload=/usr/sbin/nft -f /etc/nft-guard.nft
+ExecStop=/usr/sbin/nft delete table inet guard
+
+[Install]
+WantedBy=multi-user.target

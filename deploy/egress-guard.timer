@@ -1,0 +1,11 @@
+# /etc/systemd/system/egress-guard.timer
+[Unit]
+Description=Run egress-guard every minute
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

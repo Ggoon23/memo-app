@@ -1,0 +1,11 @@
+# /etc/systemd/system/duckdns.timer
+# 임시 IP는 VM을 중지했다 시작할 때만 바뀐다. 전송량을 아끼려고 부팅 때와 하루 한 번만 갱신한다.
+[Unit]
+Description=DuckDNS update at boot and once a day
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=1d
+
+[Install]
+WantedBy=timers.target

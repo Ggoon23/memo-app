@@ -1,0 +1,9 @@
+# /etc/systemd/system/egress-guard.service
+[Unit]
+Description=Monthly egress meter and cutoff
+After=nft-guard.service
+Requires=nft-guard.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/egress-guard

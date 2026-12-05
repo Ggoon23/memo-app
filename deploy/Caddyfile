@@ -1,6 +1,13 @@
-# 계획서 4.3절. 아직 실제 서버에서 돌려 보지 않았다. 올리기 전에 `caddy validate`로 확인하고,
-# 계획서 10장 1단계 완료 기준(curl로 세션 없이 받을 수 있는 것 확인)을 직접 점검할 것.
+# /etc/caddy/Caddyfile. 계획서 4.3절. 바꾸면 `caddy validate`로 확인하고 올린 뒤,
+# 세션 없이 받을 수 있는 것을 curl로 다시 점검한다(계획서 10장 1단계 완료 기준).
 # 도메인은 /etc/caddy/caddy.env 의 DOMAIN=xxx.duckdns.org 에서 읽는다.
+{
+	servers {
+		# GCP 방화벽이 UDP 443을 막으므로 HTTP/3는 쓰지 않는다. 모든 응답의 Alt-Svc 헤더도 빠진다.
+		protocols h1 h2
+	}
+}
+
 {$DOMAIN} {
 	root * /srv/app/web
 
@@ -51,6 +58,8 @@
 	handle {
 		forward_auth 127.0.0.1:3000 {
 			uri /api/auth-check
+			# try_files가 먼저 경로를 /index.html로 바꾸므로 원래 경로를 넘긴다.
+			header_up X-Forwarded-Uri {http.request.orig_uri}
 		}
 		@hashed path /assets/*
 		header @hashed Cache-Control "public, max-age=31536000, immutable"

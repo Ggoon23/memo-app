@@ -1,8 +1,8 @@
-# 계획서 4.4절. 아직 한 번도 실행해 보지 않았다. 처음 쓸 때 다음을 확인할 것:
-#  - node-version이 서버의 Node 주 버전과 같은지, runs-on이 서버와 같은 OS 계열(x86_64, glibc)인지
+# 계획서 4.4절. Actions 탭에서 직접 실행한다(푸시만으로는 배포되지 않는다).
+#  - node-version은 서버의 Node 주 버전(24)과 같아야 한다. runs-on도 서버와 같은 x86_64 glibc 계열이어야 한다
 #    (better-sqlite3는 네이티브 모듈이라 다르면 서버에서 실행되지 않는다)
 #  - Secrets: DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_KNOWN_HOSTS
-#  - 서버의 배포 사용자가 `sudo systemctl restart memo-app`만 암호 없이 실행할 수 있는지
+#  - 서버의 deploy 사용자는 `sudo systemctl restart memo-app`만 암호 없이 실행할 수 있다
 name: deploy
 on:
   workflow_dispatch:
